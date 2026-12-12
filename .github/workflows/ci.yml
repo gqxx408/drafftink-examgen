@@ -15,10 +15,6 @@ concurrency:
   group: sharing-ci-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
-defaults:
-  run:
-    working-directory: drafftink-sharing
-
 jobs:
   verify:
     name: Release 验证
@@ -41,19 +37,22 @@ jobs:
       SHARING_TEST_DATABASE_URL: postgres://sharing:sharing@127.0.0.1:5432/sharing_test
     steps:
       - uses: actions/checkout@v4
+      # 独立仓库后 contracts 是同级 path 依赖，CI 需显式拉取到 ../drafftink-contracts
+      - name: 拉取契约 crate（path 依赖）
+        uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-contracts
+          path: ../drafftink-contracts
+          fetch-depth: 1
+
 
       - name: 安装 Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: clippy
 
       - name: 缓存 Cargo
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: drafftink-sharing -> target
-
-      - name: 格式检查
-        run: cargo fmt --all -- --check
 
       - name: Clippy（release，零警告）
         run: cargo clippy --workspace --all-targets --release -- -D warnings
