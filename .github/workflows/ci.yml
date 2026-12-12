@@ -71,6 +71,15 @@ jobs:
       - name: Clippy（release，零警告）
         run: cargo clippy --workspace --all-targets --release -- -D warnings
 
+      - name: 初始化 PG 测试库（按序号跑迁移）
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in $(ls crates/item-storage-pg/migrations/*.sql | sort); do
+            echo "apply $f"
+            psql "$SHARING_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
+
       - name: 测试（release，含 PG 集成）
         run: cargo test --workspace --release
 
