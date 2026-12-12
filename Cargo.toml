@@ -1,0 +1,69 @@
+# 校本题库与组卷（sharing）workspace
+#
+# 分层红线（对齐设计文档 §3.2）：
+#   item-ports      零 I/O 的 trait + DTO，复用 drafftink-contracts
+#   item-domain     实体与规则：题目、知识点树、蓝图、commit DAG、字段级三方合并
+#   item-core       业务编排，依赖 ports，零 FFI / 零具体 adapter
+#   item-storage-pg sqlx + PostgreSQL 适配器（含 Git 对象层与 FTS）
+#   item-api        axum 路由、身份验签、四道闸门、错误码映射（唯一组装层）
+#
+# 验证规范：全部 release —— cargo build --release / cargo clippy --workspace
+# --all-targets --release -- -D warnings / cargo test --workspace --release。
+
+[workspace]
+resolver = "2"
+members = [
+  "crates/item-ports",
+  "crates/item-domain",
+  "crates/item-core",
+  "crates/item-crypto",
+  "crates/item-export",
+  "crates/item-search",
+  "crates/item-storage-pg",
+  "crates/item-api",
+]
+default-members = ["crates/item-api"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+# 内部 crate：唯一 path 来源，成员一律 { workspace = true }。
+item-ports = { path = "crates/item-ports" }
+item-domain = { path = "crates/item-domain" }
+item-core = { path = "crates/item-core" }
+item-crypto = { path = "crates/item-crypto" }
+item-export = { path = "crates/item-export" }
+item-search = { path = "crates/item-search" }
+item-storage-pg = { path = "crates/item-storage-pg" }
+item-api = { path = "crates/item-api" }
+
+# 跨产品契约：DTO / 事件 / 稳定错误码 / norm_latex 唯一事实来源。
+drafftink-contracts = { path = "../drafftink-contracts" }
+
+# 外部依赖版本收拢。
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", features = ["serde", "clock"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10"
+hex = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+async-trait = "0.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "sync", "net"] }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+jsonwebtoken = "9"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "macros", "migrate", "json", "chrono"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

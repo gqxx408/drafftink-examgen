@@ -1,0 +1,109 @@
+# drafftink-sharing
+
+校本题库与组卷服务。内容寻址的版本管理、约束求解组卷、人工校对公式资产、ODF 归档与事件 outbox。
+
+> 技术栈：Rust + axum + PostgreSQL；纯 Rust ODF 生成（不依赖 LibreOffice 生成，LibreOffice 只做存量转换）。
+>
+> 分层红线：`ports → domain → core → storage-pg / api`；core 零 FFI、零具体 I/O，时间由 Clock 注入。
+>
+> 详细设计见 [`校本题库与组卷技术设计-Git式版本管理.md`](校本题库与组卷技术设计-Git式版本管理.md)；产品线四维度总览见 [`../docs/产品线四维度总览.md`](../docs/产品线四维度总览.md)。
+
+## 硬性约束
+
+1. **契约复用**：DTO / 事件 / 错误载荷 / `norm_latex` 全部来自 `drafftink-contracts`，不自造 wire 结构。
+2. **身份只验签**：`aud` 固定 `sharing`，JWKS 按 kid 缓存；`validate_at` 是 exp/aud/iss 唯一口径。
+3. **内容寻址**：SHA-256 + Canonical JSON；结构化题目字段级三方合并，冲突以 JSON Pointer 显式化，**禁止静默覆盖**。
+4. **事件脱敏**：正文只放 ID 与哈希，不放成绩、评语、公式全文、学生个人信息。
+5. **公式真值**：OCR 只产 `$$?$$` 占位；人工确认后才生成 FormulaAsset，必须带 `reviewed_by`。
+6. **ODF**：归档用 `.odt`，公式写 MathML；**LibreOffice 重存会丢 MathML**，产品导出件不得过 LibreOffice。
+7. **错误信息**：稳定码 `E_ITEM_*` 只增不改；消息不得含密钥、凭据或完整连接串。
+
+## Crate 结构（8 个）
+
+| Crate | 职责 |
+|---|---|
+| `item-ports` | 零 I/O 的 trait + DTO + 稳定错误码 |
+| `item-domain` | 纯函数算法：Canonical JSON / Git DAG / 三方合并 / 蓝图求解 / 知识点树 / refine / formula_eval |
+| `item-core` | 编排：改题提交合并、组卷、公式入库、事件 outbox、L3 加密与双人复核 |
+| `item-crypto` | L3 字段加密：AES-256-GCM，AAD 绑定 school_id/stable_id/key_id |
+| `item-export` | 组卷 → ODF 纯转换：LaTeX → MathML、content.xml、ZIP、doc_hash；零 I/O |
+| `item-search` | 检索表达式纯构造器，输入永远参数绑定 |
+| `item-storage-pg` | PG 适配器，所有 SQL 显式带 school_id，写 ref 用事务 + `FOR UPDATE CAS` |
+| `item-api` | axum 路由、身份验签、四道闸门、错误映射；唯一组装层 |
+
+`default-members = ["crates/item-api"]`。
+
+## 启动
+
+```bash
+export SHARING_DATABASE_URL='postgres://.../sharing'
+export SHARING_ID_JWKS_URL='http://127.0.0.1:8080/.well-known/jwks.json'
+export SHARING_ID_ISSUER='drafftink-id'
+export SHARING_AUDIENCE='sharing'
+export SHARING_L3_KEY_B64='<32 bytes base64>'
+export SHARING_L3_KEY_ID='l3-2026-01'      # 必填，缺失拒绝启动
+export SHARING_BIND='127.0.0.1:8081'
+cargo run --release -p item-api
+```
+
+`drafftink-id` 的 `ID_ALLOWED_AUDIENCES` 必须包含 `sharing`，否则卡券签发给本产品会被拒。NC 迁移随服务启动执行；也可显式用 `NETDISK_MIGRATE` 风格的开关（见 `item-api/src/main.rs`）。
+
+## API（要点）
+
+| 域 | 路由 |
+|---|---|
+| 仓库版本 | `GET/POST /api/repos`、`GET /api/repos/{repo_id}/items`、`POST /api/repos/{repo_id}/branches`、`/tags`、`/revert`、`/merge-requests`、`POST /api/mr/{mr_id}/merge` |
+| 组卷 | `POST /api/papers/generate`（异步任务）、`POST /api/papers/refine`、`GET /api/papers/tasks/{id}`、`POST /api/papers`、`GET /api/papers/by-ref`、`POST /api/papers/{id}/export` |
+| 卡券公式 | `POST /api/capabilities`、`POST /api/formula/normalize`、`POST /api/formula/evaluate`、`POST /api/formula/assets`、`GET /api/formula/assets/{asset_id}` |
+| 事件审计 | `GET /api/events/outbox`、`POST /api/events/ack`、`GET /api/audit`、`POST /api/reviews/{operation_id}/decide` |
+| 知识点 | `GET/POST /api/knowledge/tree`、`GET /api/knowledge/subtree`、`GET /api/knowledge/ancestors` |
+| L3 字段 | `POST /api/items/{stable_id}/l3` |
+
+## 数据模型
+
+6 个迁移、18 张表，全开 Row Level Security：
+
+| 迁移 | 内容 |
+|---|---|
+| `0001_init` | repo / item / git_blob / git_tree / git_commit / git_ref / git_reflog / merge_request / merge_conflict / formula_asset / item_stats + FTS/trgm |
+| `0003_papers` | paper / capability_audit |
+| `0005_outbox` | event_outbox + formula_asset 增列 |
+| `0007_security` | item_l3_secret / audit_log / review_approval |
+| `0009_knowledge` | knowledge_node |
+| `0010_rls` | 18 张表全部 `ENABLE ROW LEVEL SECURITY` |
+
+## ODF 验收
+
+```bash
+# 产品导出的 ODT（含公式）直接验收，不要过 LibreOffice
+python scripts/verify_odf.py <file.odt> --require-math
+
+# 存量 doc/docx/rtf 批量转 ODF（脚本明确不处理 .odt）
+SOFFICE_BIN="/c/Program Files/LibreOffice/program/soffice.exe" \
+  ./scripts/convert-to-odf.sh <in-dir> <out-dir>
+
+# 脚本自测
+python -m unittest discover -s scripts -p 'test_*.py'
+```
+
+`verify_odf.py` 检查 mimetype 是 ZIP 第一个且未压缩、`content.xml` 根节点、正文与 MathML 节点可提取、SHA256SUMS 一致。
+
+## 验证
+
+全部 release（用户规范）：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --release -- -D warnings
+cargo test --workspace --release
+cargo build --release
+```
+
+93 个测试：item-domain 37 / item-core 24 / item-export 11 / item-api 8 / item-search 4 / item-storage-pg 4 / item-crypto 3 / item-ports 2。
+
+PG 集成测试需 `SHARING_TEST_DATABASE_URL`；未设置时自动跳过（CI 友好）。CI 里起 postgres service 并设该变量即可跑全量。
+
+## 已知限制
+
+- 异步组卷任务队列是**内存实现**，多实例部署需换共享存储（DTO/API 不变）。
+- 3075 条公式评测数据尚未入库，`formula_eval.rs` 目前用合成样本测试；真实数据入库后才能复现 EM≥47% / ED<0.1≥75% 基线。

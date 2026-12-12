@@ -1,0 +1,23 @@
+[package]
+name = "item-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "题库业务编排：改题、提交、合并、组卷、公式入库；零 FFI / 零具体 adapter"
+
+[dependencies]
+item-ports = { workspace = true }
+item-domain = { workspace = true }
+item-export = { workspace = true }
+drafftink-contracts = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+item-crypto = { workspace = true }

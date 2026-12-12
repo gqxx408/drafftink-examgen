@@ -1,0 +1,79 @@
+name: CI
+
+# 触发：main/master 推送与 PR，手动执行，以及 v* tag。
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sharing-ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
+defaults:
+  run:
+    working-directory: drafftink-sharing
+
+jobs:
+  verify:
+    name: Release 验证
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sharing
+          POSTGRES_PASSWORD: sharing
+          POSTGRES_DB: sharing_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      SHARING_TEST_DATABASE_URL: postgres://sharing:sharing@127.0.0.1:5432/sharing_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: 缓存 Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: drafftink-sharing -> target
+
+      - name: 格式检查
+        run: cargo fmt --all -- --check
+
+      - name: Clippy（release，零警告）
+        run: cargo clippy --workspace --all-targets --release -- -D warnings
+
+      - name: 测试（release，含 PG 集成）
+        run: cargo test --workspace --release
+
+      - name: 构建（release）
+        run: cargo build --release
+
+  odf-verify:
+    name: ODF 验收脚本自测
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 运行脚本自测
+        run: python -m unittest discover -s scripts -p 'test_*.py'

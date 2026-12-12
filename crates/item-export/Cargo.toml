@@ -1,0 +1,14 @@
+[package]
+name = "item-export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "组卷结果导出：LaTeX→MathML、ODF(.odt) 归档与内容寻址"
+
+[dependencies]
+item-ports = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+zip = { workspace = true }

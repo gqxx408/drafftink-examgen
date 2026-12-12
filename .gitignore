@@ -1,0 +1,25 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# 本地数据库
+**/*.sqlite3
+**/*.sqlite3-*
+**/*.db
+**/*.db-wal
+**/*.db-shm
+
+# ODF 转换临时目录与验收清单（.odt/.ods/.odp 是业务格式，允许入库）
+/tmp/
+/out/
+SHA256SUMS
+
+# 环境变量
+.env
+.env.*
+!.env.example
+
+# 日志与系统文件
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,9 @@
+[package]
+name = "item-search"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "题库检索的纯查询表达式构造（tsquery 安全转义）；零 I/O、零 DTO 依赖"
+
+[dependencies]

@@ -1,0 +1,15 @@
+[package]
+name = "item-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "题库与组卷的零 I/O trait 与跨端 DTO"
+
+[dependencies]
+drafftink-contracts = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+async-trait = { workspace = true }
+thiserror = { workspace = true }

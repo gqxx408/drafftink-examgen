@@ -1,0 +1,17 @@
+[package]
+name = "item-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "题库领域规则：内容寻址、commit DAG、字段级三方合并、组卷约束求解"
+
+[dependencies]
+item-ports = { workspace = true }
+drafftink-contracts = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }

@@ -1,0 +1,22 @@
+[package]
+name = "item-storage-pg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "题库 PostgreSQL 适配器：sqlx + Git 对象层 + FTS"
+
+[dependencies]
+item-ports = { workspace = true }
+item-search = { workspace = true }
+drafftink-contracts = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+sqlx = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

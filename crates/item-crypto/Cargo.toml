@@ -1,0 +1,12 @@
+[package]
+name = "item-crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "L3 字段加密：AES-256-GCM，密钥外部注入，AAD 绑定数据域"
+
+[dependencies]
+item-ports = { workspace = true }
+aes-gcm = { version = "0.10", features = ["alloc"] }
+base64 = "0.22"

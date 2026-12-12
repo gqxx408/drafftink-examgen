@@ -1,0 +1,31 @@
+[package]
+name = "item-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "题库 axum 服务端：身份验签、四道闸门、稳定错误码映射"
+
+[dependencies]
+item-ports = { workspace = true }
+item-domain = { workspace = true }
+item-core = { workspace = true }
+item-crypto = { workspace = true }
+item-export = { workspace = true }
+item-storage-pg = { workspace = true }
+drafftink-contracts = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+jsonwebtoken = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true }
