@@ -37,14 +37,18 @@ jobs:
       SHARING_TEST_DATABASE_URL: postgres://sharing:sharing@127.0.0.1:5432/sharing_test
     steps:
       - uses: actions/checkout@v4
-      # 独立仓库后 contracts 是同级 path 依赖，CI 需显式拉取到 ../drafftink-contracts
+
+      # 本仓库通过 path = "../drafftink-contracts" 复用跨产品契约。
+      # 主仓库被 checkout 到 $GITHUB_WORKSPACE，contracts 需放到其同级目录，
+      # 使 Cargo.toml 的相对路径解析到 $GITHUB_WORKSPACE/../drafftink-contracts。
       - name: 拉取契约 crate（path 依赖）
         uses: actions/checkout@v4
         with:
           repository: gqxx408/drafftink-contracts
+          ref: main
           path: ../drafftink-contracts
           fetch-depth: 1
-
+          persist-credentials: false
 
       - name: 安装 Rust stable
         uses: dtolnay/rust-toolchain@stable
