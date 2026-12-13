@@ -1,0 +1,19 @@
+[Unit]
+Description=drafftink-sharing (校本题库与组卷服务端)
+Documentation=https://github.com/gqxx408/drafftink-examgen
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/item-api
+EnvironmentFile=/etc/drafftink-sharing/env
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

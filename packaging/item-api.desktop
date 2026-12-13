@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=drafftink-sharing
+GenericName=Item Bank Service
+Comment=校本题库与组卷服务端
+Exec=item-api
+Icon=item-api
+Terminal=true
+NoDisplay=true
+Categories=Utility;

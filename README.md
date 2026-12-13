@@ -103,6 +103,27 @@ cargo build --release
 
 PG 集成测试需 `SHARING_TEST_DATABASE_URL`；未设置时自动跳过（CI 友好）。CI 里起 postgres service 并设该变量即可跑全量。
 
+## 多平台发布
+
+`item-api` 服务端按以下矩阵产出可分发包（`.github/workflows/release.yml`，仅 `v*` tag 与手动触发；日常 push 由 `ci.yml` 验证）：
+
+| 平台 | 产物 | 说明 |
+|---|---|---|
+| Windows x86_64 | `.zip` | 含 `item-api.exe`、`env.example`、`start.bat` |
+| macOS universal | `.tar.gz` + `.pkg` | `aarch64` + `x86_64` 经 `lipo` 合成；`pkg` 安装到 `/usr/local/bin` |
+| Linux | `.deb` | 含 systemd unit 与 `/etc/drafftink-sharing/env.example` |
+| Linux | `.rpm` | 签名可选，见下 |
+| Linux | `.AppImage` | 自包含二进制容器 |
+| Linux | `.flatpak` | 沙箱容器（`--share=network`、`--socket=ipc`） |
+
+所有包都是**服务端二进制**（无 GUI）；运行需外部 PostgreSQL 与 drafftink-id，并注入 `SHARING_L3_KEY_B64`。tag 发布时 workflow 汇总全部产物并生成 `SHA256SUMS`。
+
+**启用 RPM GPG 签名**：在仓库 Settings → Secrets 添加
+- `RPM_SIGNING_KEY_B64`：ASCII-armored 私钥的 base64（`base64 -w0 key.asc`）
+- `RPM_SIGNING_PASSPHRASE`：私钥口令（无口令可留空）
+
+未配置时 RPM 仍会产出但**未签名**，构建日志给出 warning；配置后重跑即自动 `rpm --addsign`。私钥绝不写入代码或日志。
+
 ## 已知限制
 
 - 异步组卷任务队列是**内存实现**，多实例部署需换共享存储（DTO/API 不变）。

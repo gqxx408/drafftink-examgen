@@ -1,0 +1,20 @@
+app-id: com.gqxx408.drafftink-sharing
+runtime: org.freedesktop.Platform
+runtime-version: "24.08"
+sdk: org.freedesktop.Sdk
+command: item-api
+
+# 这是无 GUI 的 axum 服务端，Flatpak 仅作为可复现的沙箱分发容器：
+# 需要网络监听与进程间 socket；如需绑定特权端口 (<1024) 请由调用方处理。
+finish-args:
+  - --share=network
+  - --socket=ipc
+
+modules:
+  - name: item-api
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 item-api /app/bin/item-api
+    sources:
+      - type: file
+        path: item-api

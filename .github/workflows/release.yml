@@ -1,0 +1,411 @@
+name: Release
+
+# 触发：仅 v* tag 与手动执行。日常 push 由 ci.yml 负责验证。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "手动构建的版本号（tag 触发时自动取 tag 去掉 v）"
+        required: false
+        default: "0.0.0-dev"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # ---------------------------------------------------------------- Windows
+  windows:
+    name: Windows x86_64 (zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+
+      - name: 计算版本号
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = $env:GITHUB_REF_NAME.Substring(1)
+          } elseif ("${{ inputs.version }}") {
+            $v = "${{ inputs.version }}"
+          } else {
+            $v = '0.0.0-dev'
+          }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 构建（release）
+        run: cargo build --release -p item-api
+
+      - name: 打包 zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = "staging/item-api-$env:VERSION-x86_64-windows"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/item-api.exe" "$stage/item-api.exe"
+          Copy-Item packaging/env.example "$stage/env.example"
+          Copy-Item packaging/start.bat "$stage/start.bat"
+          Copy-Item README.md, LICENSE "$stage/"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/drafftink-sharing-$env:VERSION-x86_64-windows.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------ macOS
+  macOS:
+    name: macOS universal (tar.gz + pkg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+
+      - name: 计算版本号
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 构建双架构并合成 universal（release）
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p item-api --target aarch64-apple-darwin
+          cargo build --release -p item-api --target x86_64-apple-darwin
+          mkdir -p staging
+          lipo -create -output staging/item-api \
+            target/aarch64-apple-darwin/release/item-api \
+            target/x86_64-apple-darwin/release/item-api
+          chmod +x staging/item-api
+          file staging/item-api
+
+      - name: 打包 tar.gz 与 pkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp packaging/env.example packaging/start-macos.sh README.md LICENSE staging/
+          mkdir -p dist
+          tar -czf "dist/drafftink-sharing-$VERSION-universal-macos.tar.gz" -C staging .
+
+          mkdir -p pkgroot/usr/local/bin pkgroot/etc/drafftink-sharing
+          cp staging/item-api pkgroot/usr/local/bin/item-api
+          cp packaging/env.example pkgroot/etc/drafftink-sharing/env.example
+          pkgbuild --root pkgroot \
+            --identifier com.gqxx408.drafftink-sharing \
+            --version "$VERSION" \
+            --install-location / \
+            "dist/drafftink-sharing-$VERSION-universal-macos.pkg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-macos
+          path: dist/*
+          if-no-files-found: error
+
+  # ------------------------------------------------------- Linux: 编译二进制
+  linux-bin:
+    name: Linux x86_64 (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: 构建（release）
+        run: cargo build --release -p item-api
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-binary
+          path: target/release/item-api
+          if-no-files-found: error
+
+  # ------------------------------------------------------------ Linux: DEB
+  deb:
+    name: Linux DEB
+    needs: linux-bin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: bin
+      - name: 计算版本号
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
+          fi
+      - name: 构建 .deb
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="staging/drafftink-sharing"
+          mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/etc/drafftink-sharing" \
+                   "$root/lib/systemd/system" "$root/usr/share/doc/drafftink-sharing"
+          install -m 0755 bin/item-api "$root/usr/bin/item-api"
+          install -m 0644 packaging/env.example "$root/etc/drafftink-sharing/env.example"
+          install -m 0644 packaging/drafftink-sharing.service \
+            "$root/lib/systemd/system/drafftink-sharing.service"
+          install -m 0644 README.md LICENSE "$root/usr/share/doc/drafftink-sharing/"
+          cat > "$root/DEBIAN/control" <<EOF
+          Package: drafftink-sharing
+          Version: $VERSION
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: gqxx408 <gqxx243312@126.com>
+          Homepage: https://github.com/gqxx408/drafftink-examgen
+          Description: 校本题库与组卷服务端 (axum)
+           内容寻址版本管理、约束求解组卷、ODF 归档与事件 outbox。
+           运行需外部 PostgreSQL 与 drafftink-id；启动前注入 SHARING_L3_KEY_B64。
+          EOF
+          dpkg-deb --build --root-owner-group "$root" "drafftink-sharing_${VERSION}_amd64.deb"
+          mkdir -p dist && mv ./*.deb dist/
+          dpkg-deb --info dist/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # ------------------------------------------------------------ Linux: RPM
+  rpm:
+    name: Linux RPM（可选签名）
+    needs: linux-bin
+    runs-on: ubuntu-latest
+    env:
+      RPM_SIGNING_KEY_B64: ${{ secrets.RPM_SIGNING_KEY_B64 }}
+      RPM_SIGNING_PASSPHRASE: ${{ secrets.RPM_SIGNING_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: bin
+      - name: 计算版本号
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
+          fi
+      - name: 安装 rpm 工具
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm
+      - name: 构建 .rpm
+        shell: bash
+        run: |
+          set -euo pipefail
+          top="$HOME/rpmbuild"
+          mkdir -p "$top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          install -m 0755 bin/item-api "$top/SOURCES/item-api"
+          cat > "$top/SPECS/drafftink-sharing.spec" <<EOF
+          Name:           drafftink-sharing
+          Version:        $VERSION
+          Release:        1%{?dist}
+          Summary:        校本题库与组卷服务端 (axum)
+          License:        Apache-2.0
+          URL:            https://github.com/gqxx408/drafftink-examgen
+          Source0:        item-api
+          BuildArch:      x86_64
+
+          %description
+          内容寻址版本管理、约束求解组卷、ODF 归档与事件 outbox。
+          运行需外部 PostgreSQL 与 drafftink-id。
+
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          install -m 0755 %{SOURCE0} %{buildroot}/usr/bin/item-api
+
+          %files
+          /usr/bin/item-api
+          EOF
+          rpmbuild -bb "$top/SPECS/drafftink-sharing.spec"
+          mkdir -p dist && cp "$top"/RPMS/x86_64/*.rpm dist/
+          rpm -qip dist/*.rpm
+      - name: 签名 .rpm（配置 secret 后启用）
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${RPM_SIGNING_KEY_B64:-}" ]; then
+            echo "::warning::RPM_SIGNING_KEY_B64 未配置，跳过签名：产物为未签名 RPM。配置后重跑即可启用 GPG 签名。"
+            exit 0
+          fi
+          echo "$RPM_SIGNING_KEY_B64" | base64 -d > /tmp/rpm-signing-key.asc
+          gpg --batch --import /tmp/rpm-signing-key.asc
+          key_id=$(gpg --list-secret-keys --keyid-format LONG | awk '/^sec/{getline; print $1}' | head -n1 | cut -d/ -f2)
+          if [ -z "$key_id" ]; then
+            echo "::error::无法从 RPM_SIGNING_KEY_B64 解析 GPG key id"
+            exit 1
+          fi
+          printf '%s' "${RPM_SIGNING_PASSPHRASE:-}" > /tmp/rpm-passphrase
+          chmod 600 /tmp/rpm-passphrase
+          cat > "$HOME/.rpmmacros" <<EOF
+          %_gpg_name $key_id
+          %__gpg_sign_cmd %{__gpg} gpg --batch --yes --no-verbose --no-armor --pinentry-mode loopback --passphrase-file /tmp/rpm-passphrase --local-user %{_gpg_name} -sbo %{__signature_filename} %{__plaintext_filename}
+          EOF
+          for f in dist/*.rpm; do
+            rpm --addsign "$f"
+            rpm -q --queryformat '%{SIGPGP:pgpsig}\n' -p "$f"
+          done
+          rm -f /tmp/rpm-passphrase /tmp/rpm-signing-key.asc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  # ------------------------------------------------------- Linux: AppImage
+  appimage:
+    name: Linux AppImage
+    needs: linux-bin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: bin
+      - name: 计算版本号
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
+          fi
+      - name: 安装图标转换工具
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
+      - name: 构建 .AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool.AppImage
+          appdir="AppDir"
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
+                   "$appdir/usr/share/icons/hicolor/256x256/apps"
+          install -m 0755 bin/item-api "$appdir/usr/bin/item-api"
+          cp packaging/item-api.desktop "$appdir/usr/share/applications/"
+          rsvg-convert -w 256 -h 256 packaging/item-api.svg \
+            -o "$appdir/usr/share/icons/hicolor/256x256/apps/item-api.png"
+          ln -sf usr/share/applications/item-api.desktop "$appdir/item-api.desktop"
+          ln -sf usr/share/icons/hicolor/256x256/apps/item-api.png "$appdir/item-api.png"
+          cat > "$appdir/AppRun" <<'EOF'
+          #!/bin/sh
+          exec "$(dirname "$0")/usr/bin/item-api" "$@"
+          EOF
+          chmod +x "$appdir/AppRun"
+          mkdir -p dist
+          ./appimagetool.AppImage --appimage-extract-and-run "$appdir" \
+            "dist/drafftink-sharing-$VERSION-x86_64.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  # -------------------------------------------------------- Linux: Flatpak
+  flatpak:
+    name: Linux Flatpak
+    needs: linux-bin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: bin
+      - name: 计算版本号
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
+          fi
+      - name: 安装 flatpak 工具与运行时
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak flatpak-builder
+          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y flathub org.freedesktop.Platform/x86_64/24.08 org.freedesktop.Sdk/x86_64/24.08
+      - name: 构建 .flatpak
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="flatpak-src"
+          mkdir -p "$work"
+          cp packaging/com.gqxx408.drafftink-sharing.yml "$work/"
+          install -m 0755 bin/item-api "$work/item-api"
+          flatpak-builder --force-clean --repo=flatpak-repo flatpak-build \
+            "$work/com.gqxx408.drafftink-sharing.yml"
+          mkdir -p dist
+          flatpak build-bundle flatpak-repo \
+            "dist/drafftink-sharing-$VERSION-x86_64.flatpak" \
+            com.gqxx408.drafftink-sharing
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error
+
+  # --------------------------------------------------------------- Release
+  release:
+    name: 发布 GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macOS, deb, rpm, appimage, flatpak]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: 生成 SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - name: 创建 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes "自动构建：Windows(zip) / macOS(universal tar.gz+pkg) / Linux(DEB, RPM, AppImage, Flatpak)。RPM 签名状态见构建日志。"
