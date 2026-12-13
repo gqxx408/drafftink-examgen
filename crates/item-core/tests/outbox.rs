@@ -209,7 +209,7 @@ async fn duplicate_append_is_idempotent() {
         occurred_at: now(),
         actor: actor(),
         payload: paper_payload(),
-    };
+        causes: vec![],};
     let event = OutboxEvent {
         seq: 0,
         envelope: envelope.clone(),

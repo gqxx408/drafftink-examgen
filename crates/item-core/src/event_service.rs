@@ -66,7 +66,7 @@ where
             occurred_at: now,
             actor: actor.clone(),
             payload,
-        };
+            causes: vec![],};
         envelope.validate().map_err(ItemError::from)?;
         Self::assert_redacted(&envelope)?;
         self.store
