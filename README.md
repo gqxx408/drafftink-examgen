@@ -106,4 +106,5 @@ PG 集成测试需 `SHARING_TEST_DATABASE_URL`；未设置时自动跳过（CI �
 ## 已知限制
 
 - 异步组卷任务队列是**内存实现**，多实例部署需换共享存储（DTO/API 不变）。
-- 3075 条公式评测数据尚未入库，`formula_eval.rs` 目前用合成样本测试；真实数据入库后才能复现 EM≥47% / ED<0.1≥75% 基线。
+- ~~3075 条公式评测数据尚未入库~~ → 已入库：`crates/item-core/tests/data/formula_eval_baseline.jsonl`（3119 条，文件名沿用历史命名）。`cargo test -p item-core --test formula_eval_baseline -- --ignored --nocapture` 可复现基线：EM 47.26% / mean ED 0.0711 / ED<0.1 75.28%（命中 `PUBLISHED_BASELINE` 容差 0.01）。
+- **Python/Rust 归一化口径差异**：脚本产出的 `*_norm` 对 `\mathrm{X}` 生成裸 `\mathbfX`（如 `\mathbfarcsinh`），Rust `norm_latex` 输出规范的 `\mathbf{X}`，全量 1792/3119 条有此差异。基线复现使用数据文件里预计算的 em/ed（提案已发布口径）；Rust 归一化与脚本的一致性尚未对齐，属已知限制。
