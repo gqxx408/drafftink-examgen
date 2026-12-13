@@ -41,7 +41,8 @@ fn envelope(event_id: &str, school: &str, payload: EventPayload) -> EventEnvelop
         occurred_at: now(),
         actor: Actor::new("teacher-pg", ActorRole::Teacher, Scope::new(school)),
         payload,
-        causes: vec![],}
+        causes: vec![],
+    }
 }
 
 fn paper_payload(school: &str) -> EventPayload {
