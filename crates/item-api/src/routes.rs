@@ -141,9 +141,17 @@ struct RefineBody {
     op: RefineOp,
 }
 
+/// 网关聚合用：不注册 `/health`（由网关统一提供）。
+pub fn router_no_health(state: AppState) -> Router {
+    router_inner(state, false)
+}
+
 pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/health", get(health))
+    router_inner(state, true)
+}
+
+fn router_inner(state: AppState, include_health: bool) -> Router {
+    let mut r = Router::new()
         .route("/api/repos", get(list_repos).post(create_repo))
         .route("/api/repos/{repo_id}/items", get(list_items))
         .route(
@@ -181,8 +189,11 @@ pub fn router(state: AppState) -> Router {
             get(list_knowledge_tree).post(put_knowledge_node),
         )
         .route("/api/knowledge/subtree", get(list_knowledge_subtree))
-        .route("/api/knowledge/ancestors", get(list_knowledge_ancestors))
-        .with_state(state)
+        .route("/api/knowledge/ancestors", get(list_knowledge_ancestors));
+    if include_health {
+        r = r.route("/health", get(health));
+    }
+    r.with_state(state)
 }
 
 async fn health() -> Json<Value> {
