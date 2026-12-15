@@ -5,10 +5,10 @@ sdk: org.freedesktop.Sdk
 command: item-api
 
 # 这是无 GUI 的 axum 服务端，Flatpak 仅作为可复现的沙箱分发容器：
-# 需要网络监听与进程间 socket；如需绑定特权端口 (<1024) 请由调用方处理。
+# 只需网络权限监听端口；无 GUI 故不申请任何 socket（ipc/x11/wayland 等均不适用）。
+# 如需绑定特权端口 (<1024) 请由调用方处理。
 finish-args:
   - --share=network
-  - --socket=ipc
 
 modules:
   - name: item-api
