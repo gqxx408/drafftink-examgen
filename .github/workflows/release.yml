@@ -226,9 +226,12 @@ jobs:
           top="$HOME/rpmbuild"
           mkdir -p "$top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           install -m 0755 bin/item-api "$top/SOURCES/item-api"
+          # RPM Version 字段不允许 '-'（它用于分隔 version 与 release），
+          # 手动构建的 -dev/-test 版本统一替换为 '_'，tag 的 x.y.z 不受影响。
+          rpm_version="${VERSION//-/_}"
           cat > "$top/SPECS/drafftink-sharing.spec" <<EOF
           Name:           drafftink-sharing
-          Version:        $VERSION
+          Version:        $rpm_version
           Release:        1%{?dist}
           Summary:        校本题库与组卷服务端 (axum)
           License:        Apache-2.0
@@ -358,8 +361,9 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq flatpak flatpak-builder
-          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install -y flathub org.freedesktop.Platform/x86_64/24.08 org.freedesktop.Sdk/x86_64/24.08
+          # GitHub runner 无 systemd 用户总线，flatpak 系统级操作被拒；改用 --user。
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.freedesktop.Platform/x86_64/24.08 org.freedesktop.Sdk/x86_64/24.08
       - name: 构建 .flatpak
         shell: bash
         run: |
