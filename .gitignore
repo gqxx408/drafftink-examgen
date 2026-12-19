@@ -2,6 +2,9 @@
 /target/
 **/*.rs.bk
 
+# 容器构建暂存的契约依赖（由 scripts/build-image.sh 生成）
+/.ci-contracts/
+
 # 本地数据库
 **/*.sqlite3
 **/*.sqlite3-*

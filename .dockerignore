@@ -1,0 +1,13 @@
+target/
+.git/
+.github/
+.workbuddy/
+node_modules/
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+dist/
+staging/

@@ -384,11 +384,55 @@ jobs:
           path: dist/*.flatpak
           if-no-files-found: error
 
+  # ------------------------------------------------------------ Container
+  container:
+    name: Container image (tar.gz)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Dockerfile 里 path 依赖需位于构建上下文的 .ci-contracts/，这里直接落到该目录
+      # （不走父目录软链，避免把父目录纳入 docker build 上下文）。
+      - name: 拉取契约 crate 到构建上下文
+        uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-contracts
+          ref: main
+          path: .ci-contracts
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 计算版本号
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
+          fi
+
+      - name: 构建镜像并导出 tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="drafftink-sharing:$VERSION"
+          docker build -f Dockerfile -t "$image" .
+          mkdir -p dist
+          docker save "$image" | gzip -1 > "dist/drafftink-sharing-$VERSION-image.tar.gz"
+          # 冒烟测试：最终镜像里二进制存在且可执行。
+          docker run --rm --entrypoint /bin/sh "$image" -c 'test -x /usr/local/bin/item-api'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-container
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   # --------------------------------------------------------------- Release
   release:
     name: 发布 GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macOS, deb, rpm, appimage, flatpak]
+    needs: [windows, macOS, deb, rpm, appimage, flatpak, container]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -412,4 +456,4 @@ jobs:
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "$GITHUB_REF_NAME" \
-            --notes "自动构建：Windows(zip) / macOS(universal tar.gz+pkg) / Linux(DEB, RPM, AppImage, Flatpak)。RPM 签名状态见构建日志。"
+            --notes "自动构建：Windows(zip) / macOS(universal tar.gz+pkg) / Linux(DEB, RPM, AppImage, Flatpak) / Container(image tar.gz)。RPM 签名状态见构建日志。"

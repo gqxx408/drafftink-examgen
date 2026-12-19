@@ -114,9 +114,20 @@ PG 集成测试需 `SHARING_TEST_DATABASE_URL`；未设置时自动跳过（CI �
 | Linux | `.deb` | 含 systemd unit 与 `/etc/drafftink-sharing/env.example` |
 | Linux | `.rpm` | 签名可选，见下 |
 | Linux | `.AppImage` | 自包含二进制容器 |
-| Linux | `.flatpak` | 沙箱容器（`--share=network`、`--socket=ipc`） |
+| Linux | `.flatpak` | 沙箱容器（仅 `--share=network`） |
+| Container | `-image.tar.gz` | OCI 镜像（`docker load` 导入） |
 
 所有包都是**服务端二进制**（无 GUI）；运行需外部 PostgreSQL 与 drafftink-id，并注入 `SHARING_L3_KEY_B64`。tag 发布时 workflow 汇总全部产物并生成 `SHA256SUMS`。
+
+**容器镜像**：`Dockerfile` 用多阶段构建（`rust:1.99-slim-bookworm` 编译 → `debian:bookworm-slim` 运行，非 root 用户），需要把契约 path 依赖暂存到上下文的 `.ci-contracts/`：
+
+```bash
+./scripts/build-image.sh                 # 自动暂存 ../drafftink-contracts 并用 podman/docker 构建
+IMAGE_TAG=myregistry/sharing:1.2.3 ./scripts/build-image.sh
+docker load -i drafftink-sharing-<version>-image.tar.gz   # 导入 CI 导出的镜像
+```
+
+构建上下文排除见 `.dockerignore`（与 `.containerignore` 并列）；`.ci-contracts/` 由脚本临时生成、自动清理。
 
 **启用 RPM GPG 签名**：在仓库 Settings → Secrets 添加
 - `RPM_SIGNING_KEY_B64`：ASCII-armored 私钥的 base64（`base64 -w0 key.asc`）
