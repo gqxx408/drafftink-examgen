@@ -17,6 +17,10 @@
 /out/
 SHA256SUMS
 
+# 前端（web/）
+web/node_modules/
+web/dist/
+
 # 环境变量
 .env
 .env.*

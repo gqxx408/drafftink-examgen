@@ -1,0 +1,308 @@
+/**
+ * sharing 服务端 API 客户端。
+ *
+ * 鉴权：token 由 drafftink-id 签发（aud=sharing），粘贴后存 localStorage；
+ * 401 统一抛 ApiError。稳定错误码沿用后端 E_ITEM_* / E_CONTRACT_*。
+ * 类型严格对齐 item-ports DTO（serde camelCase；枚举 snake_case）。
+ */
+
+export const TOKEN_KEY = 'drafftink-sharing-token'
+
+export function getToken(): string {
+  return localStorage.getItem(TOKEN_KEY) ?? ''
+}
+export function setToken(token: string): void {
+  localStorage.setItem(TOKEN_KEY, token)
+}
+export function clearToken(): void {
+  localStorage.removeItem(TOKEN_KEY)
+}
+
+export class ApiError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+    public status: number,
+  ) {
+    super(message)
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getToken()
+  const headers = new Headers(init?.headers)
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (init?.body) headers.set('Content-Type', 'application/json')
+  const response = await fetch(`/api${path}`, { ...init, headers })
+  if (!response.ok) {
+    let code = 'E_ITEM_INTERNAL'
+    let message = `请求失败（${response.status}）`
+    try {
+      const body = await response.json()
+      code = body?.error?.code ?? code
+      message = body?.error?.message ?? message
+    } catch {
+      // 非 JSON 错误体，保留默认消息
+    }
+    throw new ApiError(code, message, response.status)
+  }
+  return (await response.json()) as T
+}
+
+function qs(params: Record<string, string | number | boolean | undefined>): string {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') p.set(k, String(v))
+  }
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
+// ------------------------------------------------------------------ 类型
+
+export type Difficulty = 'easy' | 'medium' | 'hard'
+export type ItemType = 'choice' | 'fill' | 'essay' | 'judgment' | 'short_answer'
+export type PaperTaskStatus = 'pending' | 'running' | 'completed' | 'cancelled' | 'failed'
+
+export interface Repo {
+  repoId: string
+  schoolId: string
+  name: string
+  defaultBranch: string
+}
+
+export interface SearchHit {
+  stableId: string
+  blobHash: string
+  stem: string
+  knowledgePoints: string[]
+  difficulty: Difficulty
+  itemType: ItemType
+}
+
+export interface Page<T> {
+  total: number
+  items: T[]
+  offset: number
+  limit: number
+}
+
+export interface CommitRecord {
+  hash: string
+  schoolId: string
+  repoId: string
+  treeHash: string
+  parentHashes: string[]
+  author: string
+  message: string
+  createdAt: string
+}
+
+export interface KnowledgeQuota {
+  path: string
+  count: number
+}
+export interface DifficultyMix {
+  easy: number
+  medium: number
+  hard: number
+}
+export interface TypeQuota {
+  itemType: ItemType
+  count: number
+}
+
+export interface Blueprint {
+  schoolId: string
+  repoId: string
+  refName: string
+  knowledgeQuotas: KnowledgeQuota[]
+  difficultyMix: DifficultyMix
+  typeQuotas: TypeQuota[]
+  totalScore: number
+  maxMinutes: number
+  exclusions: string[]
+  seed: number
+}
+
+export interface PlannedItem {
+  stableId: string
+  blobHash: string
+  score: number
+  minutes: number
+  knowledgePath: string
+  difficulty: Difficulty
+  itemType: ItemType
+  locked: boolean
+}
+
+export interface CoverageReport {
+  knowledgeHits: Record<string, number>
+  difficultyHits: Record<string, number>
+  typeHits: Record<string, number>
+  totalScore: number
+  estimatedMinutes: number
+}
+
+export interface PaperPlan {
+  items: PlannedItem[]
+  coverage: CoverageReport
+  seed: number
+  fitness: number
+}
+
+export interface PaperTask {
+  taskId: string
+  schoolId: string
+  status: PaperTaskStatus
+  progress: number
+  plan: PaperPlan | null
+  errorCode: string | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+export interface PaperRecord {
+  paperId: string
+  schoolId: string
+  repoId: string
+  commitHash: string
+  refName: string
+  sid: string
+  seed: number
+  docHash: string
+  objectKey: string
+  createdBy: string
+  createdAt: string
+}
+
+export interface KnowledgeNode {
+  schoolId: string
+  nodeId: string
+  parentId: string | null
+  label: string
+  path: string
+  textbookTag?: string | null
+  sortOrder: number
+}
+
+export interface OutboxEvent {
+  seq: number
+  envelope: {
+    eventId: string
+    topic: string
+    schemaVersion: number
+    occurredAt: string
+    payload: unknown
+  }
+  dependsOn: string[]
+  ackedAt: string | null
+  createdAt: string
+}
+
+export interface AuditRecord {
+  auditId: string
+  schoolId: string
+  actor: string
+  action: string
+  subject: string
+  payloadHash: string
+  createdAt: string
+}
+
+export type RefineOp =
+  | { op: 'lock'; stableId: string; locked: boolean }
+  | { op: 'swap'; stableId: string; replacement: string }
+  | { op: 'reroll'; stableId: string; seed: number }
+  | { op: 'reorder'; order: string[] }
+  | { op: 'rescore'; stableId: string; score: number }
+
+// ------------------------------------------------------------------ API
+
+export const api = {
+  health: () => request<{ status: string; service: string; schemaVersion: number }>('/health'),
+
+  repos: {
+    list: (schoolId: string) => request<Repo[]>(`/repos${qs({ schoolId })}`),
+    create: (body: { schoolId: string; repoId: string; name: string; defaultBranch?: string }) =>
+      request<Repo>('/repos', { method: 'POST', body: JSON.stringify(body) }),
+  },
+
+  items: {
+    list: (
+      repoId: string,
+      schoolId: string,
+      opts: { keyword?: string; knowledgePath?: string; difficulty?: Difficulty; itemType?: ItemType; offset?: number; limit?: number } = {},
+    ) =>
+      request<Page<SearchHit>>(
+        `/repos/${encodeURIComponent(repoId)}/items${qs({ schoolId, ...opts })}`,
+      ),
+  },
+
+  commits: {
+    list: (repoId: string, schoolId: string, limit = 50) =>
+      request<CommitRecord[]>(
+        `/repos/${encodeURIComponent(repoId)}/commits${qs({ schoolId, limit })}`,
+      ),
+  },
+
+  papers: {
+    generate: (body: { blueprint: Blueprint; locked?: string[] }) =>
+      request<PaperTask>('/papers/generate', { method: 'POST', body: JSON.stringify(body) }),
+    task: (taskId: string, schoolId: string) =>
+      request<PaperTask>(`/papers/tasks/${encodeURIComponent(taskId)}${qs({ schoolId })}`),
+    cancel: (taskId: string, schoolId: string) =>
+      request<{ taskId: string; firstCancel: boolean }>(
+        `/papers/tasks/${encodeURIComponent(taskId)}/cancel`,
+        { method: 'POST', body: JSON.stringify({ schoolId }) },
+      ),
+    refine: (body: { blueprint: Blueprint; plan: PaperPlan; op: RefineOp }) =>
+      request<PaperPlan>('/papers/refine', { method: 'POST', body: JSON.stringify(body) }),
+    publish: (body: { schoolId: string; blueprint: Blueprint; plan: PaperPlan; commitHash: string }) =>
+      request<PaperRecord>('/papers', { method: 'POST', body: JSON.stringify(body) }),
+    exportUrl: (paperId: string, schoolId: string) =>
+      `/api/papers/${encodeURIComponent(paperId)}/export${qs({ schoolId })}`,
+  },
+
+  formula: {
+    normalize: (latex: string) =>
+      request<{ latex: string }>('/formula/normalize', {
+        method: 'POST',
+        body: JSON.stringify({ latex }),
+      }),
+    evaluate: (expectedLatex: string, predictedLatex: string) =>
+      request<{
+        expected: string
+        predicted: string
+        exactMatch: boolean
+        editDistance: number
+        tier: 'auto_filled' | 'needs_review' | 'empty'
+      }>('/formula/evaluate', {
+        method: 'POST',
+        body: JSON.stringify({ expectedLatex, predictedLatex }),
+      }),
+  },
+
+  knowledge: {
+    tree: (schoolId: string) => request<KnowledgeNode[]>(`/knowledge/tree${qs({ schoolId })}`),
+    put: (node: KnowledgeNode) =>
+      request<KnowledgeNode>('/knowledge/tree', { method: 'POST', body: JSON.stringify(node) }),
+    subtree: (schoolId: string, path: string) =>
+      request<string[]>(`/knowledge/subtree${qs({ schoolId, path })}`),
+    ancestors: (schoolId: string, path: string) =>
+      request<string[]>(`/knowledge/ancestors${qs({ schoolId, path })}`),
+  },
+
+  events: {
+    outbox: (schoolId: string, after = 0, limit = 50) =>
+      request<OutboxEvent[]>(`/events/outbox${qs({ schoolId, after, limit })}`),
+    ack: (schoolId: string, eventId: string) =>
+      request<{ eventId: string; firstAck: boolean }>('/events/ack', {
+        method: 'POST',
+        body: JSON.stringify({ schoolId, eventId }),
+      }),
+  },
+
+  audit: (schoolId: string, limit = 50) =>
+    request<AuditRecord[]>(`/audit${qs({ schoolId, limit })}`),
+}

@@ -428,11 +428,47 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # -------------------------------------------------------------------- Web
+  web:
+    name: Web 控制台 (static)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 计算版本号
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
+          fi
+      - name: 构建前端
+        working-directory: web
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+      - name: 打包静态产物
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -czf "dist/drafftink-sharing-web-$VERSION.tar.gz" -C web/dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-web
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   # --------------------------------------------------------------- Release
   release:
     name: 发布 GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macOS, deb, rpm, appimage, flatpak, container]
+    needs: [windows, macOS, deb, rpm, appimage, flatpak, container, web]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -456,4 +492,4 @@ jobs:
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "$GITHUB_REF_NAME" \
-            --notes "自动构建：Windows(zip) / macOS(universal tar.gz+pkg) / Linux(DEB, RPM, AppImage, Flatpak) / Container(image tar.gz)。RPM 签名状态见构建日志。"
+            --notes "自动构建：Windows(zip) / macOS(universal tar.gz+pkg) / Linux(DEB, RPM, AppImage, Flatpak) / Container(image tar.gz) / Web 控制台(static tar.gz)。RPM 签名状态见构建日志。"

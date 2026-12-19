@@ -1,0 +1,22 @@
+{
+  "name": "drafftink-sharing-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "校本题库与组卷服务端 Web 控制台（Vue 3 + Vite + TS）",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "check": "vue-tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5",
+    "typescript": "~5.6",
+    "vite": "^6",
+    "vue-tsc": "^2"
+  }
+}

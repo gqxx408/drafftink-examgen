@@ -103,6 +103,19 @@ cargo build --release
 
 PG 集成测试需 `SHARING_TEST_DATABASE_URL`；未设置时自动跳过（CI 友好）。CI 里起 postgres service 并设该变量即可跑全量。
 
+## Web 控制台
+
+`web/` 是 Vue 3 + Vite + TypeScript 的管理控制台，覆盖题库管理、组卷工作台（生成/微调/发布/导出 ODT）、公式校对、知识点树、事件与审计。开发态通过 Vite 代理到 `drafftink-gateway`（`127.0.0.1:8080`），独立部署 `item-api` 时改成 8081。
+
+```bash
+cd web
+npm install
+npm run dev        # http://127.0.0.1:5274
+npm run build      # vue-tsc --noEmit && vite build → web/dist
+```
+
+登录使用 drafftink-id 签发的 `aud=sharing` 短 token（粘贴后存 localStorage，不保存密码）；顶部可切换 schoolId 数据域。Web 产物随 tag 发布为 `drafftink-sharing-web-<version>.tar.gz`，由任意静态服务器托管即可。
+
 ## 多平台发布
 
 `item-api` 服务端按以下矩阵产出可分发包（`.github/workflows/release.yml`，仅 `v*` tag 与手动触发；日常 push 由 `ci.yml` 验证）：
