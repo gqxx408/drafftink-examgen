@@ -383,8 +383,10 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           find desktop-tauri/target/release/bundle -type f \
-            \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' \) \
-            -exec cp {} dist/ \;
+            \( -name '*.rpm' -o -name '*.deb' \) -exec cp {} dist/ \;
+          # 只取产品 AppImage，排除 Tauri 下载的 linuxdeploy 辅助 AppImage。
+          find desktop-tauri/target/release/bundle/appimage -type f \
+            -name 'drafftink-sharing-*.AppImage' -exec cp {} dist/ \;
           ls -la dist
 
       - uses: actions/upload-artifact@v4
