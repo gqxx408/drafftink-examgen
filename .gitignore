@@ -21,6 +21,9 @@ SHA256SUMS
 web/node_modules/
 web/dist/
 
+# Tauri 桌面壳（独立 workspace）
+desktop-tauri/target/
+
 # 环境变量
 .env
 .env.*

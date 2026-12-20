@@ -12,6 +12,9 @@
 
 [workspace]
 resolver = "2"
+# Tauri 桌面壳独立成 crate：它依赖 tauri（GUI/FFI），不能进核心 workspace，
+# 否则 core 零 FFI 红线被破坏，且 CI 的 clippy --workspace 会要求 webkit 系统库。
+exclude = ["desktop-tauri"]
 members = [
   "crates/item-ports",
   "crates/item-domain",

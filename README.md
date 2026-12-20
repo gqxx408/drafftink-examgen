@@ -116,6 +116,19 @@ npm run build      # vue-tsc --noEmit && vite build → web/dist
 
 登录使用 drafftink-id 签发的 `aud=sharing` 短 token（粘贴后存 localStorage，不保存密码）；顶部可切换 schoolId 数据域。Web 产物随 tag 发布为 `drafftink-sharing-web-<version>.tar.gz`，由任意静态服务器托管即可。
 
+## 桌面客户端（Tauri）
+
+`desktop-tauri/` 是给老师用的桌面壳：复用 `web/` 的同一套控制台（不重写 UI），提供窗口与「服务器地址」配置。它是**独立 workspace**（核心 workspace 已 `exclude`），避免 tauri 的 FFI 依赖污染 core 零 FFI 红线。
+
+```bash
+# 需已安装 tauri-cli（cargo install tauri-cli --version '^2'）与 WebView2
+cd desktop-tauri
+cargo tauri dev       # 开发：前端走 vite proxy
+cargo tauri build     # 打包：产出 MSI + NSIS setup.exe
+```
+
+首次启动默认连 `http://127.0.0.1:8080`（本机 gateway）；教师的桌面应用顶部有「服务器地址」输入框，改成学校服务器地址（如 `http://10.0.0.5:8080`）并重启即可。也可用环境变量 `SHARING_SERVER_URL` 预设。tag 发布时安装包随其他产物一起上传。
+
 ## 多平台发布
 
 `item-api` 服务端按以下矩阵产出可分发包（`.github/workflows/release.yml`，仅 `v*` tag 与手动触发；日常 push 由 `ci.yml` 验证）：

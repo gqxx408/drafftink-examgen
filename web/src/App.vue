@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { clearToken, getToken, setToken } from './api'
+import { computed, onMounted, ref } from 'vue'
+import { clearToken, getServerBase, getToken, setServerUrl, setToken } from './api'
 import DashboardView from './views/DashboardView.vue'
 import RepoView from './views/RepoView.vue'
 import PaperView from './views/PaperView.vue'
@@ -17,6 +17,29 @@ const loginInput = ref('')
 const error = ref('')
 
 const loggedIn = computed(() => token.value.length > 0)
+const desktop = computed(() => '__TAURI_INTERNALS__' in window)
+const serverUrl = ref('')
+const serverHint = ref('')
+
+onMounted(async () => {
+  if (desktop.value) {
+    try {
+      serverUrl.value = await getServerBase()
+    } catch (e) {
+      serverHint.value = (e as Error).message
+    }
+  }
+})
+
+async function saveServer() {
+  serverHint.value = ''
+  try {
+    await setServerUrl(serverUrl.value)
+    serverHint.value = '已保存，重启应用后使用新地址'
+  } catch (e) {
+    serverHint.value = (e as Error).message
+  }
+}
 const tabs: { key: Tab; label: string }[] = [
   { key: 'dashboard', label: '仪表盘' },
   { key: 'repos', label: '题库管理' },
@@ -60,6 +83,12 @@ function saveSchool() {
         <button type="button" @click="logout">退出</button>
       </div>
     </header>
+
+    <div v-if="desktop && loggedIn" class="server-config">
+      <label>服务器地址 <input v-model="serverUrl" placeholder="http://127.0.0.1:8080" style="min-width: 260px" /></label>
+      <button type="button" @click="saveServer">保存</button>
+      <span v-if="serverHint" class="hint">{{ serverHint }}</span>
+    </div>
 
     <div v-if="!loggedIn" class="login">
       <h2>登录</h2>
@@ -105,6 +134,7 @@ h1 { font-size: 18px; font-weight: 500; }
 h2 { font-size: 15px; font-weight: 500; }
 h3 { font-size: 13px; font-weight: 500; margin-top: 20px; }
 .user { display: flex; align-items: center; gap: 12px; }
+.server-config { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--border-radius-md); }
 nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 nav button { padding: 6px 14px; border: 1px solid #ccc; background: transparent; border-radius: 6px; cursor: pointer; }
 nav button.active { border-color: #1565c0; color: #1565c0; }

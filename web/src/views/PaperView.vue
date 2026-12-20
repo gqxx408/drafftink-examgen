@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref } from 'vue'
 import {
   api,
+  getToken,
   type Blueprint,
   type PaperPlan,
   type PaperRecord,
@@ -152,9 +153,24 @@ async function publish() {
   }
 }
 
-function exportOdt() {
+async function exportOdt() {
   if (!published.value) return
-  window.location.href = api.papers.exportUrl(published.value.paperId, props.schoolId)
+  // 下载的 ODT 带 Bearer 鉴权，fetch 后转 blob 触发下载（window.location 带不上 token）。
+  try {
+    const url = await api.papers.exportUrl(published.value.paperId, props.schoolId)
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    })
+    if (!response.ok) throw new Error(`导出失败（${response.status}）`)
+    const blob = await response.blob()
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `${published.value.paperId}.odt`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  } catch (e) {
+    error.value = (e as Error).message
+  }
 }
 </script>
 

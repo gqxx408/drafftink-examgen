@@ -121,3 +121,36 @@ jobs:
 
       - name: 类型检查与构建
         run: npm run build
+
+  desktop-check:
+    name: Desktop 桌面壳（release check）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 拉取契约 crate（path 依赖）
+        uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-contracts
+          ref: main
+          path: .deps/drafftink-contracts
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 建立 path 依赖目录联接
+        shell: pwsh
+        run: |
+          $parent = Split-Path -Parent $env:GITHUB_WORKSPACE
+          $link = Join-Path $parent 'drafftink-contracts'
+          $target = Join-Path $env:GITHUB_WORKSPACE '.deps\drafftink-contracts'
+          if (Test-Path $link) { Remove-Item $link -Force -Recurse }
+          New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri -> desktop-tauri/target
+
+      - name: cargo check（release）
+        working-directory: desktop-tauri
+        run: cargo check --release

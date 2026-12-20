@@ -1,0 +1,17 @@
+[package]
+name = "drafftink-sharing-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "Apache-2.0"
+description = "校本题库与组卷桌面客户端：复用 Web 控制台，连接 gateway/sharing 服务"
+
+# 独立 workspace：核心 workspace 已 exclude 本目录，避免 tauri 的 FFI 依赖
+# 污染 core 零 FFI 红线，也不让 CI 的 --workspace clippy 需要 webkit 系统库。
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

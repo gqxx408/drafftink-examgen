@@ -28,12 +28,41 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * 桌面端与浏览器共用本客户端：
+ * - 浏览器（Vite dev）：走相对 /api，由 vite proxy 转发到 gateway。
+ * - Tauri 打包后：没有 vite proxy，通过 invoke('server_url') 读取教师配置的
+ *   学校服务器地址（如 http://10.0.0.5:8080），拼出完整 URL。
+ */
+function inTauri(): boolean {
+  return '__TAURI_INTERNALS__' in window
+}
+
+let serverBase: string | null = null
+
+export async function getServerBase(): Promise<string> {
+  if (!inTauri()) return ''
+  if (serverBase !== null) return serverBase
+  const { invoke } = await import('@tauri-apps/api/core')
+  const url = await invoke<string>('server_url')
+  serverBase = url.replace(/\/+$/, '')
+  return serverBase
+}
+
+export async function setServerUrl(url: string): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('set_server_url', { url })
+  serverBase = null // 下次请求重新读取
+}
+
+async function request<T>(path: string, init?: RequestInit, raw = false): Promise<T> {
   const token = getToken()
   const headers = new Headers(init?.headers)
   if (token) headers.set('Authorization', `Bearer ${token}`)
   if (init?.body) headers.set('Content-Type', 'application/json')
-  const response = await fetch(`/api${path}`, { ...init, headers })
+  const base = await getServerBase()
+  const url = raw ? `${base}${path}` : `${base}/api${path}`
+  const response = await fetch(url, { ...init, headers })
   if (!response.ok) {
     let code = 'E_ITEM_INTERNAL'
     let message = `请求失败（${response.status}）`
@@ -220,7 +249,9 @@ export type RefineOp =
 // ------------------------------------------------------------------ API
 
 export const api = {
-  health: () => request<{ status: string; service: string; schemaVersion: number }>('/health'),
+  // 服务端把 /health 注册在根路径（网关也由此提供），不在 /api 前缀下。
+  health: () =>
+    request<{ status: string; service: string; schemaVersion: number }>('/health', undefined, true),
 
   repos: {
     list: (schoolId: string) => request<Repo[]>(`/repos${qs({ schoolId })}`),
@@ -260,8 +291,10 @@ export const api = {
       request<PaperPlan>('/papers/refine', { method: 'POST', body: JSON.stringify(body) }),
     publish: (body: { schoolId: string; blueprint: Blueprint; plan: PaperPlan; commitHash: string }) =>
       request<PaperRecord>('/papers', { method: 'POST', body: JSON.stringify(body) }),
-    exportUrl: (paperId: string, schoolId: string) =>
-      `/api/papers/${encodeURIComponent(paperId)}/export${qs({ schoolId })}`,
+    exportUrl: async (paperId: string, schoolId: string) => {
+      const base = await getServerBase()
+      return `${base}/api/papers/${encodeURIComponent(paperId)}/export${qs({ schoolId })}`
+    },
   },
 
   formula: {
