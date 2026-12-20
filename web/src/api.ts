@@ -201,6 +201,9 @@ export interface PaperRecord {
   seed: number
   docHash: string
   objectKey: string
+  blueprint: Blueprint
+  plan: PaperPlan
+  questions: { stableId: string; stem: string; answer: string; options: [string, string][]; score: number; minutes: number }[]
   createdBy: string
   createdAt: string
 }
@@ -237,6 +240,24 @@ export interface AuditRecord {
   subject: string
   payloadHash: string
   createdAt: string
+}
+
+export interface FormulaReview {
+  assetId: string
+  contentHash: string
+  latex: string
+  svgRef: string
+  sourceMistakeId: string
+  reviewedBy: string
+}
+
+export interface FormulaAsset {
+  assetId: string
+  contentHash: string
+  latex: string
+  svgRef: string
+  sourceMistakeId: string
+  reviewedBy: string
 }
 
 export type RefineOp =
@@ -295,6 +316,14 @@ export const api = {
       const base = await getServerBase()
       return `${base}/api/papers/${encodeURIComponent(paperId)}/export${qs({ schoolId })}`
     },
+    // 试卷卡深链：只接受 capability token（不是 access token），按引用取内容。
+    byRef: (paperId: string, commit: string, sid: string) =>
+      request<PaperRecord>(`/papers/by-ref${qs({ paperId, commit, sid })}`),
+    // 代理 drafftink-id 签发卡券；audience 默认 sharing。
+    capability: (body: { schoolId: string; paperId: string; audience?: string; permission?: string; ttlSeconds?: number }) =>
+      request<{ capabilityToken: string; jti: string; paperId: string; audience: string; expiresAt: string }>(
+        '/capabilities', { method: 'POST', body: JSON.stringify(body) },
+      ),
   },
 
   formula: {
@@ -314,6 +343,14 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ expectedLatex, predictedLatex }),
       }),
+    // 人工确认后才入库；未校对 / 含 OCR 占位的请求被服务端拒绝。
+    createAsset: (schoolId: string, review: FormulaReview) =>
+      request<FormulaAsset>('/formula/assets', {
+        method: 'POST',
+        body: JSON.stringify({ schoolId, review }),
+      }),
+    getAsset: (assetId: string, schoolId: string) =>
+      request<FormulaAsset>(`/formula/assets/${encodeURIComponent(assetId)}${qs({ schoolId })}`),
   },
 
   knowledge: {
@@ -338,4 +375,16 @@ export const api = {
 
   audit: (schoolId: string, limit = 50) =>
     request<AuditRecord[]>(`/audit${qs({ schoolId, limit })}`),
+
+  reviews: {
+    decide: (operationId: string, schoolId: string, approved: boolean, reason: string) =>
+      request<{ operationId: string; status: string }>(
+        `/reviews/${encodeURIComponent(operationId)}/decide`,
+        { method: 'POST', body: JSON.stringify({ schoolId, approved, reason }) },
+      ),
+    status: (operationId: string, schoolId: string) =>
+      request<{ operationId: string; status: string }>(
+        `/reviews/${encodeURIComponent(operationId)}/status${qs({ schoolId })}`,
+      ),
+  },
 }
