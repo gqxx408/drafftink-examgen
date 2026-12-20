@@ -135,19 +135,27 @@ cargo tauri build          # 打包：产出 MSI + NSIS setup.exe
 
 ## 多平台发布
 
-`item-api` 服务端按以下矩阵产出可分发包（`.github/workflows/release.yml`，仅 `v*` tag 与手动触发；日常 push 由 `ci.yml` 验证）：
+`.github/workflows/release.yml` 仅 `v*` tag 与手动触发；日常 push 由 `ci.yml` 验证。产物分**服务端**与**客户端**两条线：
+
+**服务端（无 GUI，需外部 PostgreSQL 与 drafftink-id，注入 `SHARING_L3_KEY_B64`）**
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
 | Windows x86_64 | `.zip` | 含 `item-api.exe`、`env.example`、`start.bat` |
 | macOS universal | `.tar.gz` + `.pkg` | `aarch64` + `x86_64` 经 `lipo` 合成；`pkg` 安装到 `/usr/local/bin` |
-| Linux | `.deb` | 含 systemd unit 与 `/etc/drafftink-sharing/env.example` |
-| Linux | `.rpm` | 签名可选，见下 |
-| Linux | `.AppImage` | 自包含二进制容器 |
+| Linux x86_64 | 单二进制 `item-api` | 不做 DEB / RPM / AppImage |
 | Linux | `.flatpak` | 沙箱容器（仅 `--share=network`） |
 | Container | `-image.tar.gz` | OCI 镜像（`docker load` 导入） |
 
-所有包都是**服务端二进制**（无 GUI）；运行需外部 PostgreSQL 与 drafftink-id，并注入 `SHARING_L3_KEY_B64`。tag 发布时 workflow 汇总全部产物并生成 `SHA256SUMS`。
+**客户端（Tauri 桌面应用，复用 `web/` 控制台）**
+
+| 平台 | 产物 | 说明 |
+|---|---|---|
+| Windows | `.msi` + `-setup.exe` | WiX + NSIS |
+| Linux | `.rpm` + `.deb` + `.AppImage` | RPM GPG 签名见下 |
+| macOS | `.dmg` | Tauri bundle |
+
+tag 发布时 workflow 汇总全部产物并生成 `SHA256SUMS`。
 
 **容器镜像**：`Dockerfile` 用多阶段构建（`rust:1.99-slim-bookworm` 编译 → `debian:bookworm-slim` 运行，非 root 用户），需要把契约 path 依赖暂存到上下文的 `.ci-contracts/`：
 
@@ -163,7 +171,7 @@ docker load -i drafftink-sharing-<version>-image.tar.gz   # 导入 CI 导出的�
 - `RPM_SIGNING_KEY_B64`：ASCII-armored 私钥的 base64（`base64 -w0 key.asc`）
 - `RPM_SIGNING_PASSPHRASE`：私钥口令（无口令可留空）
 
-未配置时 RPM 仍会产出但**未签名**，构建日志给出 warning；配置后重跑即自动 `rpm --addsign`。私钥绝不写入代码或日志。
+未配置时**客户端 RPM** 仍会产出但**未签名**，构建日志给出 warning；配置后重跑即自动 `rpm --addsign`。私钥绝不写入代码或日志。
 
 ## 已知限制
 

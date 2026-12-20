@@ -23,9 +23,11 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # ================================ 服务端 ================================
+
   # ---------------------------------------------------------------- Windows
   windows:
-    name: Windows x86_64 (zip)
+    name: 服务端 Windows x86_64 (zip)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +72,7 @@ jobs:
 
   # ------------------------------------------------------------------ macOS
   macOS:
-    name: macOS universal (tar.gz + pkg)
+    name: 服务端 macOS universal (tar.gz + pkg)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -126,9 +128,9 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # ------------------------------------------------------- Linux: 编译二进制
+  # ------------------------------------------------------ 服务端 Linux: 单二进制
   linux-bin:
-    name: Linux x86_64 (build)
+    name: 服务端 Linux x86_64 (单二进制)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -137,208 +139,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: 构建（release）
         run: cargo build --release -p item-api
+      # 服务端 Linux 只交付单二进制可执行文件（不再做 DEB / RPM / AppImage）。
       - uses: actions/upload-artifact@v4
         with:
           name: linux-binary
           path: target/release/item-api
           if-no-files-found: error
 
-  # ------------------------------------------------------------ Linux: DEB
-  deb:
-    name: Linux DEB
-    needs: linux-bin
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-binary
-          path: bin
-      - name: 计算版本号
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          else
-            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
-          fi
-      - name: 构建 .deb
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="staging/drafftink-sharing"
-          mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/etc/drafftink-sharing" \
-                   "$root/lib/systemd/system" "$root/usr/share/doc/drafftink-sharing"
-          install -m 0755 bin/item-api "$root/usr/bin/item-api"
-          install -m 0644 packaging/env.example "$root/etc/drafftink-sharing/env.example"
-          install -m 0644 packaging/drafftink-sharing.service \
-            "$root/lib/systemd/system/drafftink-sharing.service"
-          install -m 0644 README.md LICENSE "$root/usr/share/doc/drafftink-sharing/"
-          cat > "$root/DEBIAN/control" <<EOF
-          Package: drafftink-sharing
-          Version: $VERSION
-          Section: utils
-          Priority: optional
-          Architecture: amd64
-          Maintainer: gqxx408 <gqxx243312@126.com>
-          Homepage: https://github.com/gqxx408/drafftink-examgen
-          Description: 校本题库与组卷服务端 (axum)
-           内容寻址版本管理、约束求解组卷、ODF 归档与事件 outbox。
-           运行需外部 PostgreSQL 与 drafftink-id；启动前注入 SHARING_L3_KEY_B64。
-          EOF
-          dpkg-deb --build --root-owner-group "$root" "drafftink-sharing_${VERSION}_amd64.deb"
-          mkdir -p dist && mv ./*.deb dist/
-          dpkg-deb --info dist/*.deb
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-deb
-          path: dist/*.deb
-          if-no-files-found: error
-
-  # ------------------------------------------------------------ Linux: RPM
-  rpm:
-    name: Linux RPM（可选签名）
-    needs: linux-bin
-    runs-on: ubuntu-latest
-    env:
-      RPM_SIGNING_KEY_B64: ${{ secrets.RPM_SIGNING_KEY_B64 }}
-      RPM_SIGNING_PASSPHRASE: ${{ secrets.RPM_SIGNING_PASSPHRASE }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-binary
-          path: bin
-      - name: 计算版本号
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          else
-            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
-          fi
-      - name: 安装 rpm 工具
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm
-      - name: 构建 .rpm
-        shell: bash
-        run: |
-          set -euo pipefail
-          top="$HOME/rpmbuild"
-          mkdir -p "$top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          install -m 0755 bin/item-api "$top/SOURCES/item-api"
-          # RPM Version 字段不允许 '-'（它用于分隔 version 与 release），
-          # 手动构建的 -dev/-test 版本统一替换为 '_'，tag 的 x.y.z 不受影响。
-          rpm_version="${VERSION//-/_}"
-          cat > "$top/SPECS/drafftink-sharing.spec" <<EOF
-          Name:           drafftink-sharing
-          Version:        $rpm_version
-          Release:        1%{?dist}
-          Summary:        校本题库与组卷服务端 (axum)
-          License:        Apache-2.0
-          URL:            https://github.com/gqxx408/drafftink-examgen
-          Source0:        item-api
-          BuildArch:      x86_64
-
-          %description
-          内容寻址版本管理、约束求解组卷、ODF 归档与事件 outbox。
-          运行需外部 PostgreSQL 与 drafftink-id。
-
-          %install
-          mkdir -p %{buildroot}/usr/bin
-          install -m 0755 %{SOURCE0} %{buildroot}/usr/bin/item-api
-
-          %files
-          /usr/bin/item-api
-          EOF
-          rpmbuild -bb "$top/SPECS/drafftink-sharing.spec"
-          mkdir -p dist && cp "$top"/RPMS/x86_64/*.rpm dist/
-          rpm -qip dist/*.rpm
-      - name: 签名 .rpm（配置 secret 后启用）
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -z "${RPM_SIGNING_KEY_B64:-}" ]; then
-            echo "::warning::RPM_SIGNING_KEY_B64 未配置，跳过签名：产物为未签名 RPM。配置后重跑即可启用 GPG 签名。"
-            exit 0
-          fi
-          echo "$RPM_SIGNING_KEY_B64" | base64 -d > /tmp/rpm-signing-key.asc
-          gpg --batch --import /tmp/rpm-signing-key.asc
-          key_id=$(gpg --list-secret-keys --keyid-format LONG | awk '/^sec/{getline; print $1}' | head -n1 | cut -d/ -f2)
-          if [ -z "$key_id" ]; then
-            echo "::error::无法从 RPM_SIGNING_KEY_B64 解析 GPG key id"
-            exit 1
-          fi
-          printf '%s' "${RPM_SIGNING_PASSPHRASE:-}" > /tmp/rpm-passphrase
-          chmod 600 /tmp/rpm-passphrase
-          cat > "$HOME/.rpmmacros" <<EOF
-          %_gpg_name $key_id
-          %__gpg_sign_cmd %{__gpg} gpg --batch --yes --no-verbose --no-armor --pinentry-mode loopback --passphrase-file /tmp/rpm-passphrase --local-user %{_gpg_name} -sbo %{__signature_filename} %{__plaintext_filename}
-          EOF
-          for f in dist/*.rpm; do
-            rpm --addsign "$f"
-            rpm -q --queryformat '%{SIGPGP:pgpsig}\n' -p "$f"
-          done
-          rm -f /tmp/rpm-passphrase /tmp/rpm-signing-key.asc
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-rpm
-          path: dist/*.rpm
-          if-no-files-found: error
-
-  # ------------------------------------------------------- Linux: AppImage
-  appimage:
-    name: Linux AppImage
-    needs: linux-bin
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-binary
-          path: bin
-      - name: 计算版本号
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          else
-            echo "VERSION=${{ inputs.version || '0.0.0-dev' }}" >> "$GITHUB_ENV"
-          fi
-      - name: 安装图标转换工具
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
-      - name: 构建 .AppImage
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL -o appimagetool.AppImage \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool.AppImage
-          appdir="AppDir"
-          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
-                   "$appdir/usr/share/icons/hicolor/256x256/apps"
-          install -m 0755 bin/item-api "$appdir/usr/bin/item-api"
-          cp packaging/item-api.desktop "$appdir/usr/share/applications/"
-          rsvg-convert -w 256 -h 256 packaging/item-api.svg \
-            -o "$appdir/usr/share/icons/hicolor/256x256/apps/item-api.png"
-          ln -sf usr/share/applications/item-api.desktop "$appdir/item-api.desktop"
-          ln -sf usr/share/icons/hicolor/256x256/apps/item-api.png "$appdir/item-api.png"
-          cat > "$appdir/AppRun" <<'EOF'
-          #!/bin/sh
-          exec "$(dirname "$0")/usr/bin/item-api" "$@"
-          EOF
-          chmod +x "$appdir/AppRun"
-          mkdir -p dist
-          ./appimagetool.AppImage --appimage-extract-and-run "$appdir" \
-            "dist/drafftink-sharing-$VERSION-x86_64.AppImage"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-appimage
-          path: dist/*.AppImage
-          if-no-files-found: error
-
   # -------------------------------------------------------- Linux: Flatpak
   flatpak:
-    name: Linux Flatpak
+    name: 服务端 Linux Flatpak
     needs: linux-bin
     runs-on: ubuntu-latest
     steps:
@@ -361,7 +171,6 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq flatpak flatpak-builder
-          # GitHub runner 无 systemd 用户总线，flatpak 系统级操作被拒；改用 --user。
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y flathub org.freedesktop.Platform/x86_64/24.08 org.freedesktop.Sdk/x86_64/24.08
       - name: 构建 .flatpak
@@ -386,13 +195,11 @@ jobs:
 
   # ------------------------------------------------------------ Container
   container:
-    name: Container image (tar.gz)
+    name: 服务端 Container image (tar.gz)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      # Dockerfile 里 path 依赖需位于构建上下文的 .ci-contracts/，这里直接落到该目录
-      # （不走父目录软链，避免把父目录纳入 docker build 上下文）。
       - name: 拉取契约 crate 到构建上下文
         uses: actions/checkout@v4
         with:
@@ -419,7 +226,6 @@ jobs:
           docker build -f Dockerfile -t "$image" .
           mkdir -p dist
           docker save "$image" | gzip -1 > "dist/drafftink-sharing-$VERSION-image.tar.gz"
-          # 冒烟测试：最终镜像里二进制存在且可执行。
           docker run --rm --entrypoint /bin/sh "$image" -c 'test -x /usr/local/bin/item-api'
 
       - uses: actions/upload-artifact@v4
@@ -464,31 +270,14 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  # ------------------------------------------------------- Desktop (Tauri)
-  desktop:
-    name: Desktop (Tauri MSI + NSIS)
+  # ================================ 客户端 ================================
+
+  # ------------------------------------------------ 客户端 Windows (Tauri)
+  desktop-windows:
+    name: 客户端 Windows (Tauri MSI + NSIS)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      # 桌面壳是独立 workspace，需要契约 path 依赖；同样落到 .deps 再建 Junction。
-      - name: 拉取契约 crate（path 依赖）
-        uses: actions/checkout@v4
-        with:
-          repository: gqxx408/drafftink-contracts
-          ref: main
-          path: .deps/drafftink-contracts
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: 建立 path 依赖目录联接
-        shell: pwsh
-        run: |
-          $parent = Split-Path -Parent $env:GITHUB_WORKSPACE
-          $link = Join-Path $parent 'drafftink-contracts'
-          $target = Join-Path $env:GITHUB_WORKSPACE '.deps\drafftink-contracts'
-          if (Test-Path $link) { Remove-Item $link -Force -Recurse }
-          New-Item -ItemType Junction -Path $link -Target $target | Out-Null
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
@@ -496,16 +285,6 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
-
-      - name: 计算版本号
-        shell: pwsh
-        run: |
-          if ($env:GITHUB_REF -like 'refs/tags/v*') {
-            $v = $env:GITHUB_REF_NAME.Substring(1)
-          } else {
-            $v = "${{ inputs.version || '0.0.0-dev' }}"
-          }
-          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: 安装 Tauri CLI 与前端依赖
         shell: pwsh
@@ -527,7 +306,127 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: package-desktop
+          name: package-desktop-windows
+          path: dist/*
+          if-no-files-found: error
+
+  # -------------------------------------------------- 客户端 Linux (Tauri)
+  desktop-linux:
+    name: 客户端 Linux (Tauri RPM + DEB + AppImage)
+    runs-on: ubuntu-latest
+    env:
+      RPM_SIGNING_KEY_B64: ${{ secrets.RPM_SIGNING_KEY_B64 }}
+      RPM_SIGNING_PASSPHRASE: ${{ secrets.RPM_SIGNING_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 安装 Tauri Linux 系统依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev rpm
+
+      - name: 安装 Tauri CLI 与前端依赖
+        run: |
+          cargo install tauri-cli --version '^2' --locked
+          npm --prefix web ci
+
+      - name: 构建桌面安装包（release, RPM + DEB + AppImage）
+        working-directory: desktop-tauri
+        run: cargo tauri build --bundles rpm,deb,appimage
+
+      - name: 签名 RPM（配置 secret 后启用）
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rpms=(desktop-tauri/target/release/bundle/rpm/*.rpm)
+          if [ ${#rpms[@]} -eq 0 ]; then
+            echo "::error::未找到 Tauri 生成的 RPM"
+            exit 1
+          fi
+          if [ -z "${RPM_SIGNING_KEY_B64:-}" ]; then
+            echo "::warning::RPM_SIGNING_KEY_B64 未配置，跳过签名：客户端 RPM 为未签名产物。配置后重跑即可启用 GPG 签名。"
+            exit 0
+          fi
+          echo "$RPM_SIGNING_KEY_B64" | base64 -d > /tmp/rpm-signing-key.asc
+          gpg --batch --import /tmp/rpm-signing-key.asc
+          key_id=$(gpg --list-secret-keys --keyid-format LONG | awk '/^sec/{getline; print $1}' | head -n1 | cut -d/ -f2)
+          if [ -z "$key_id" ]; then
+            echo "::error::无法从 RPM_SIGNING_KEY_B64 解析 GPG key id"
+            exit 1
+          fi
+          printf '%s' "${RPM_SIGNING_PASSPHRASE:-}" > /tmp/rpm-passphrase
+          chmod 600 /tmp/rpm-passphrase
+          cat > "$HOME/.rpmmacros" <<EOF
+          %_gpg_name $key_id
+          %__gpg_sign_cmd %{__gpg} gpg --batch --yes --no-verbose --no-armor --pinentry-mode loopback --passphrase-file /tmp/rpm-passphrase --local-user %{_gpg_name} -sbo %{__signature_filename} %{__plaintext_filename}
+          EOF
+          for f in "${rpms[@]}"; do
+            rpm --addsign "$f"
+            rpm -q --queryformat '%{SIGPGP:pgpsig}\n' -p "$f"
+          done
+          rm -f /tmp/rpm-passphrase /tmp/rpm-signing-key.asc
+
+      - name: 收集安装包
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find desktop-tauri/target/release/bundle -type f \
+            \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' \) \
+            -exec cp {} dist/ \;
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-desktop-linux
+          path: dist/*
+          if-no-files-found: error
+
+  # -------------------------------------------------- 客户端 macOS (Tauri)
+  desktop-macos:
+    name: 客户端 macOS (Tauri dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 安装 Tauri CLI 与前端依赖
+        run: |
+          cargo install tauri-cli --version '^2' --locked
+          npm --prefix web ci
+
+      - name: 构建桌面安装包（release, dmg）
+        working-directory: desktop-tauri
+        run: cargo tauri build --bundles dmg
+
+      - name: 收集安装包
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find desktop-tauri/target/release/bundle -type f -name '*.dmg' -exec cp {} dist/ \;
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-desktop-macos
           path: dist/*
           if-no-files-found: error
 
@@ -535,7 +434,10 @@ jobs:
   release:
     name: 发布 GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macOS, deb, rpm, appimage, flatpak, container, web, desktop]
+    needs: [
+      windows, macOS, linux-bin, flatpak, container, web,
+      desktop-windows, desktop-linux, desktop-macos,
+    ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -559,4 +461,4 @@ jobs:
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "$GITHUB_REF_NAME" \
-            --notes "自动构建：Windows(zip) / macOS(universal tar.gz+pkg) / Linux(DEB, RPM, AppImage, Flatpak) / Container(image tar.gz) / Web 控制台(static tar.gz) / Desktop(Tauri MSI+NSIS)。RPM 签名状态见构建日志。"
+            --notes "服务端：Windows(zip) / macOS(universal tar.gz+pkg) / Linux(单二进制 tar.gz) / Flatpak / Container / Web(static)。客户端 Tauri：Windows(MSI+NSIS) / Linux(RPM+DEB+AppImage) / macOS(dmg)。RPM 签名状态见构建日志。"
