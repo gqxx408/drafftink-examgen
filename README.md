@@ -122,9 +122,13 @@ npm run build      # vue-tsc --noEmit && vite build → web/dist
 
 ```bash
 # 需已安装 tauri-cli（cargo install tauri-cli --version '^2'）与 WebView2
+cd web
+npm run tauri:build        # 打包：先构建前端，再产出 MSI + NSIS setup.exe
+
+# 或直接在桌面壳目录操作：
 cd desktop-tauri
-cargo tauri dev       # 开发：前端走 vite proxy
-cargo tauri build     # 打包：产出 MSI + NSIS setup.exe
+cargo tauri dev            # 开发：前端走 vite proxy
+cargo tauri build          # 打包：产出 MSI + NSIS setup.exe
 ```
 
 首次启动默认连 `http://127.0.0.1:8080`（本机 gateway）；教师的桌面应用顶部有「服务器地址」输入框，改成学校服务器地址（如 `http://10.0.0.5:8080`）并重启即可。也可用环境变量 `SHARING_SERVER_URL` 预设。tag 发布时安装包随其他产物一起上传。
