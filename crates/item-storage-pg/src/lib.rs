@@ -826,11 +826,11 @@ impl CandidateSource for PgStore {
             .map(|row| {
                 let content: ItemContent =
                     serde_json::from_value(row.content).map_err(|_| storage_error())?;
-                let used = row.used_count.max(0) as f64;
-                let quality_score = (0.45 * row.correct_rate
-                    + 0.35 * row.discrimination
-                    + 0.20 * (1.0 - (used / 100.0).min(1.0)))
-                .clamp(0.0, 1.0);
+                let quality_score = item_ports::dto::compute_quality_score(
+                    row.correct_rate,
+                    row.discrimination,
+                    row.used_count,
+                );
                 Ok(CandidateItem {
                     stable_id: row.stable_id,
                     blob_hash: row.blob_hash,
@@ -1400,5 +1400,107 @@ pub struct UuidIds;
 impl IdGenerator for UuidIds {
     fn new_id(&self) -> String {
         uuid::Uuid::new_v4().to_string()
+    }
+}
+
+#[derive(FromRow)]
+struct ItemStatRow {
+    school_id: String,
+    stable_id: String,
+    used_count: i32,
+    minutes: i32,
+    correct_rate: f64,
+    discrimination: f64,
+    updated_at: DateTime<Utc>,
+}
+
+#[async_trait]
+impl item_ports::ItemStatsStore for PgStore {
+    async fn upsert_item_stats(
+        &self,
+        school_id: &SchoolId,
+        event_id: &str,
+        entries: &[item_ports::ItemStatEntry],
+    ) -> Result<bool, ItemError> {
+        if event_id.trim().is_empty() || !entries.iter().all(item_ports::ItemStatEntry::is_valid) {
+            return Err(ItemError::InvalidArgument);
+        }
+        let mut tx = self.pool.begin().await.map_err(|_| storage_error())?;
+        // 兼容启用 RLS 的非 superuser 角色：同一事务内绑定当前租户。
+        sqlx::query("SELECT set_config('app.school_id', $1, true)")
+            .bind(school_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| storage_error())?;
+        let claimed = sqlx::query(
+            "INSERT INTO item_stats_event (school_id, event_id) VALUES ($1, $2) \
+             ON CONFLICT (school_id, event_id) DO NOTHING",
+        )
+        .bind(school_id)
+        .bind(event_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| storage_error())?;
+        if claimed.rows_affected() == 0 {
+            tx.commit().await.map_err(|_| storage_error())?;
+            return Ok(false);
+        }
+        for entry in entries {
+            sqlx::query(
+                "INSERT INTO item_stats (school_id, stable_id, used_count, minutes, correct_rate, discrimination, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, now()) \
+                 ON CONFLICT (school_id, stable_id) DO UPDATE SET \
+                   used_count = item_stats.used_count + EXCLUDED.used_count, \
+                   minutes = EXCLUDED.minutes, \
+                   correct_rate = EXCLUDED.correct_rate, \
+                   discrimination = EXCLUDED.discrimination, \
+                   updated_at = now()",
+            )
+            .bind(school_id)
+            .bind(&entry.stable_id)
+            .bind(entry.used_count)
+            .bind(entry.minutes)
+            .bind(entry.correct_rate)
+            .bind(entry.discrimination)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| storage_error())?;
+        }
+        tx.commit().await.map_err(|_| storage_error())?;
+        Ok(true)
+    }
+
+    async fn list_item_stats(
+        &self,
+        school_id: &SchoolId,
+    ) -> Result<Vec<item_ports::ItemStatRecord>, ItemError> {
+        let rows: Vec<ItemStatRow> = sqlx::query_as(
+            "SELECT school_id, stable_id, used_count, minutes, correct_rate, discrimination, updated_at \
+             FROM item_stats WHERE school_id = $1 ORDER BY stable_id",
+        )
+        .bind(school_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| storage_error())?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let quality_score = item_ports::dto::compute_quality_score(
+                    r.correct_rate,
+                    r.discrimination,
+                    r.used_count,
+                );
+                item_ports::ItemStatRecord {
+                    school_id: r.school_id,
+                    stable_id: r.stable_id,
+                    used_count: r.used_count,
+                    minutes: r.minutes,
+                    correct_rate: r.correct_rate,
+                    discrimination: r.discrimination,
+                    quality_score,
+                    updated_at: r.updated_at,
+                }
+            })
+            .collect())
     }
 }

@@ -525,3 +525,49 @@ pub enum RefineOp {
         score: i32,
     },
 }
+
+/// CTT 质量分公式：正确率 0.45 + 区分度 0.35 + 使用新颖度 0.20，截断到 0..1。
+/// 读取侧（组卷候选 `collect_candidates`）与统计查询 API 共用同一公式。
+pub fn compute_quality_score(correct_rate: f64, discrimination: f64, used_count: i32) -> f64 {
+    let used = used_count.max(0) as f64;
+    (0.45 * correct_rate + 0.35 * discrimination + 0.20 * (1.0 - (used / 100.0).min(1.0)))
+        .clamp(0.0, 1.0)
+}
+
+/// 一次阅卷回流产生的单题统计输入（`used_count` 为本次增量人次）。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemStatEntry {
+    pub stable_id: StableId,
+    pub correct_rate: f64,
+    pub discrimination: f64,
+    pub used_count: i32,
+    pub minutes: i32,
+}
+
+impl ItemStatEntry {
+    /// 参数边界校验：比例在 0..1 且有限，增量非负。
+    pub fn is_valid(&self) -> bool {
+        !self.stable_id.trim().is_empty()
+            && self.correct_rate.is_finite()
+            && (0.0..=1.0).contains(&self.correct_rate)
+            && self.discrimination.is_finite()
+            && (0.0..=1.0).contains(&self.discrimination)
+            && self.used_count >= 0
+            && self.minutes >= 0
+    }
+}
+
+/// 持久化的题目统计与派生质量分。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemStatRecord {
+    pub school_id: SchoolId,
+    pub stable_id: StableId,
+    pub used_count: i32,
+    pub minutes: i32,
+    pub correct_rate: f64,
+    pub discrimination: f64,
+    pub quality_score: f64,
+    pub updated_at: DateTime<Utc>,
+}

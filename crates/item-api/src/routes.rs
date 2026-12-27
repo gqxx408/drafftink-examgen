@@ -12,16 +12,17 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Utc};
-use drafftink_contracts::{Actor, ActorRole, EventPayload};
+use drafftink_contracts::{Actor, ActorRole, EventEnvelope, EventKind, EventPayload};
 use item_core::{
     ancestor_paths, evaluate_pair, evaluate_samples, normalize, reviewed_asset, subtree_paths,
     validate_tree, EvalSample,
 };
 use item_ports::{
     Blueprint, CapabilityAudit, CapabilityAuditStore, CommitRecord, Difficulty, FormulaAssetRecord,
-    FormulaAssetStore, FormulaReview, GitStore, ItemContent, ItemError, ItemQuery, ItemType,
-    KnowledgeNode, KnowledgeTreeStore, Page, PaperPlan, PaperRecord, PaperStore, PaperTask,
-    RefineOp, Repo, RepoStore, SearchFilter, SearchHit, StableId,
+    FormulaAssetStore, FormulaReview, GitStore, ItemContent, ItemError, ItemQuery, ItemStatEntry,
+    ItemStatRecord, ItemStatsStore, ItemType, KnowledgeNode, KnowledgeTreeStore, Page, PaperPlan,
+    PaperRecord, PaperStore, PaperTask, RefineOp, Repo, RepoStore, SearchFilter, SearchHit,
+    StableId,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -184,6 +185,8 @@ fn router_inner(state: AppState, include_health: bool) -> Router {
         .route("/api/reviews/{operation_id}/decide", post(decide_review))
         .route("/api/reviews/{operation_id}/status", get(review_status))
         .route("/api/items/{stable_id}/l3", post(store_l3_secret))
+        .route("/api/item-stats", get(list_item_stats))
+        .route("/api/item-stats/ingest", post(ingest_item_stats))
         .route(
             "/api/knowledge/tree",
             get(list_knowledge_tree).post(put_knowledge_node),
@@ -194,6 +197,60 @@ fn router_inner(state: AppState, include_health: bool) -> Router {
         r = r.route("/health", get(health));
     }
     r.with_state(state)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemStatsIngestBody {
+    /// 契约事件信封：event_id 为幂等键，payload 须为 grade.updated。
+    envelope: EventEnvelope,
+    stats: Vec<ItemStatEntry>,
+}
+
+/// POST /api/item-stats/ingest —— 回流逐题统计，按 `event_id` 幂等写 `item_stats`。
+///
+/// 口径：事件只声明来源与学校，统计明细随同步投递携带（与 P1 事件入口同模式），
+/// 存储层以 `(school_id, event_id)` 去重保证重放不重复累加 `used_count`。
+async fn ingest_item_stats(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ItemStatsIngestBody>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_write(&actor)?;
+    if body.envelope.kind() != EventKind::GradeUpdated {
+        return Err(ApiError(ItemError::InvalidArgument));
+    }
+    body.envelope
+        .validate()
+        .map_err(|_| ApiError(ItemError::InvalidArgument))?;
+    let EventPayload::GradeUpdated { school_id, .. } = &body.envelope.payload else {
+        return Err(ApiError(ItemError::InvalidArgument));
+    };
+    require_school(&actor, school_id)?;
+    if body.stats.is_empty() || body.stats.len() > 2000 {
+        return Err(ApiError(ItemError::InvalidArgument));
+    }
+    let first_applied = state
+        .store
+        .upsert_item_stats(school_id, &body.envelope.event_id, &body.stats)
+        .await?;
+    Ok(Json(serde_json::json!({
+        "eventId": body.envelope.event_id,
+        "firstApplied": first_applied,
+        "count": body.stats.len(),
+    })))
+}
+
+/// GET /api/item-stats?schoolId=... —— 读取已回写的统计与派生质量分。
+async fn list_item_stats(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<SchoolQuery>,
+) -> ApiResult<Json<Vec<ItemStatRecord>>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_school(&actor, &query.school_id)?;
+    Ok(Json(state.store.list_item_stats(&query.school_id).await?))
 }
 
 async fn health() -> Json<Value> {

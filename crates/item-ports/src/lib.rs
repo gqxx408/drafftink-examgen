@@ -13,6 +13,6 @@ pub use error::ItemError;
 pub use drafftink_contracts::{ActorId, SchoolId};
 pub use traits::{
     AuditStore, CandidateSource, CapabilityAuditStore, Clock, FormulaAssetStore, GitStore,
-    IdGenerator, ItemQuery, KnowledgeTreeStore, L3Cipher, L3SecretStore, MrStore, OutboxStore,
-    PaperStore, RepoStore, ReviewStore,
+    IdGenerator, ItemQuery, ItemStatsStore, KnowledgeTreeStore, L3Cipher, L3SecretStore, MrStore,
+    OutboxStore, PaperStore, RepoStore, ReviewStore,
 };

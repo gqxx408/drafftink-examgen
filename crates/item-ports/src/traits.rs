@@ -8,9 +8,10 @@ use chrono::{DateTime, Utc};
 
 use crate::{
     error::ItemError, AuditRecord, BlobRecord, CandidateItem, CapabilityAudit, CommitRecord,
-    FormulaAssetRecord, ItemRecord, KnowledgeNode, L3SecretRecord, MergeConflict, MergeRequest,
-    ObjectHash, OutboxEvent, Page, PaperRecord, RefRecord, ReflogRecord, Repo, RepoId,
-    ReviewDecision, SchoolId, SearchFilter, SearchHit, StableId, TreeRecord,
+    FormulaAssetRecord, ItemRecord, ItemStatEntry, ItemStatRecord, KnowledgeNode, L3SecretRecord,
+    MergeConflict, MergeRequest, ObjectHash, OutboxEvent, Page, PaperRecord, RefRecord,
+    ReflogRecord, Repo, RepoId, ReviewDecision, SchoolId, SearchFilter, SearchHit, StableId,
+    TreeRecord,
 };
 
 /// 时间由外部注入，core 不取系统时钟，便于用固定时钟做可复现测试。
@@ -236,4 +237,19 @@ pub trait ReviewStore: Send + Sync {
         school_id: &SchoolId,
         operation_id: &str,
     ) -> Result<Vec<ReviewDecision>, ItemError>;
+}
+
+/// CTT 题目质量统计（P3 质量分回写闭环）。
+#[async_trait]
+pub trait ItemStatsStore: Send + Sync {
+    /// 按 `(school_id, event_id)` 幂等应用一批题目统计；返回 `true` 表示首次应用（已写库），
+    /// `false` 表示事件已处理（幂等重放，不再累计 `used_count` 或覆盖统计）。
+    async fn upsert_item_stats(
+        &self,
+        school_id: &SchoolId,
+        event_id: &str,
+        entries: &[ItemStatEntry],
+    ) -> Result<bool, ItemError>;
+    async fn list_item_stats(&self, school_id: &SchoolId)
+        -> Result<Vec<ItemStatRecord>, ItemError>;
 }

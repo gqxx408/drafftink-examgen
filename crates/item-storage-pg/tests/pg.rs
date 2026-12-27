@@ -441,3 +441,54 @@ async fn rls_isolates_schools_for_application_role() {
     app.close().await;
     admin.close().await;
 }
+
+#[tokio::test]
+async fn item_stats_upsert_is_idempotent_by_event_id_and_scoped() {
+    use item_ports::{ItemStatEntry, ItemStatsStore};
+
+    let Some(url) = db_url() else { return };
+    let store = PgStore::connect_lazy(&url).unwrap();
+    let school = unique("school-stat");
+    let other_school = unique("school-stat-other");
+
+    let entries = vec![ItemStatEntry {
+        stable_id: "item-stat-1".into(),
+        correct_rate: 0.8,
+        discrimination: 0.5,
+        used_count: 4,
+        minutes: 6,
+    }];
+    assert!(store
+        .upsert_item_stats(&school, "evt-stat-1", &entries)
+        .await
+        .unwrap());
+    // 同 event_id 重放：不得重复累加 used_count 或覆盖统计。
+    assert!(!store
+        .upsert_item_stats(&school, "evt-stat-1", &entries)
+        .await
+        .unwrap());
+    // 另一所学校同名 event_id 独立生效。
+    assert!(store
+        .upsert_item_stats(&other_school, "evt-stat-1", &entries)
+        .await
+        .unwrap());
+
+    let stats = store.list_item_stats(&school).await.unwrap();
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].used_count, 4);
+    assert_eq!(stats[0].correct_rate, 0.8);
+    assert!(
+        (stats[0].quality_score - item_ports::compute_quality_score(0.8, 0.5, 4)).abs() < 1e-12
+    );
+    assert_eq!(store.list_item_stats(&other_school).await.unwrap().len(), 1);
+
+    // 非法比例拒绝写入。
+    let bad = vec![ItemStatEntry {
+        correct_rate: 1.5,
+        ..entries[0].clone()
+    }];
+    assert_eq!(
+        store.upsert_item_stats(&school, "evt-stat-bad", &bad).await,
+        Err(item_ports::ItemError::InvalidArgument)
+    );
+}
