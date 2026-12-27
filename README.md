@@ -59,6 +59,7 @@ cargo run --release -p item-api
 | 知识点 | `GET/POST /api/knowledge/tree`、`GET /api/knowledge/subtree`、`GET /api/knowledge/ancestors` |
 | L3 字段 | `POST /api/items/{stable_id}/l3` |
 | 质量统计 | `POST /api/item-stats/ingest`（`grade.updated` 事件信封 + 逐题统计，按 `event_id` 幂等写 `item_stats`）、`GET /api/item-stats?schoolId=...`（含派生 `qualityScore`） |
+| 试卷快照 | `POST /api/papers/{id}/export?format=snapshot&schoolId=...` 导出契约 `PaperSnapshot` JSON（`paperId` + `commit` + 逐题 `itemId`/题干/选项/答案/难度/知识点路径），供错题本离线导入与逐题溯源 |
 
 ## 数据模型
 

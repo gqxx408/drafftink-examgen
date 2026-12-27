@@ -40,6 +40,15 @@ struct SchoolQuery {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ExportQuery {
+    school_id: String,
+    /// `snapshot` 返回错题本可离线消费的试卷快照（JSON）；默认 ODT。
+    #[serde(default)]
+    format: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CommitQuery {
     school_id: String,
     #[serde(default = "default_limit")]
@@ -664,7 +673,7 @@ async fn export_paper(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(paper_id): Path<String>,
-    Query(query): Query<SchoolQuery>,
+    Query(query): Query<ExportQuery>,
 ) -> ApiResult<Response> {
     let actor = authenticate(&state, &headers).await?;
     require_school(&actor, &query.school_id)?;
@@ -673,6 +682,21 @@ async fn export_paper(
         .get_paper(&query.school_id, &paper_id)
         .await?
         .ok_or(ItemError::NotFound)?;
+    if query.format.as_deref() == Some("snapshot") {
+        let snap = state.papers.export_snapshot(&paper)?;
+        let bytes = serde_json::to_vec(&snap).map_err(|_| ApiError(ItemError::Internal))?;
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "application/json")
+            .header(
+                "content-disposition",
+                format!("attachment; filename=\"{paper_id}.snapshot.json\""),
+            )
+            .header("x-doc-hash", paper.doc_hash)
+            .header("x-sid", paper.sid)
+            .body(Body::from(bytes))
+            .map_err(|_| ApiError(ItemError::Internal));
+    }
     let doc = state.papers.export(&paper)?;
     Response::builder()
         .status(StatusCode::OK)

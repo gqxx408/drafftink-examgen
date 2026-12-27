@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use drafftink_contracts::Actor;
+use drafftink_contracts::{Actor, PaperSnapshot, SnapshotItem, SnapshotOption};
 use item_domain::{diagnose_shortage, generate_plan, validate_blueprint};
 use item_export::{export_odt, ExportInput, ExportedDoc};
 use item_ports::{
     Blueprint, CandidateSource, Clock, ExportQuestion, IdGenerator, ItemError, ObjectHash,
-    PaperPlan, PaperRecord, PaperStore, StableId,
+    PaperPlan, PaperRecord, PaperStore, PlannedItem, StableId,
 };
 use tracing::warn;
 
@@ -178,5 +178,151 @@ where
             questions: &paper.questions,
             template: None,
         })
+    }
+
+    /// 导出**试卷快照**（契约 [`PaperSnapshot`]）：供错题本离线导入、每题溯源的
+    /// 自包含文件。内容取自 questions，知识路径/难度/题型取自 plan（questions
+    /// 不带这三项）；纯序列化，零 I/O。
+    pub fn export_snapshot(&self, paper: &PaperRecord) -> Result<PaperSnapshot, ItemError> {
+        snapshot_from_record(paper)
+    }
+}
+
+fn snapshot_from_record(paper: &PaperRecord) -> Result<PaperSnapshot, ItemError> {
+    use std::collections::BTreeMap;
+    let planned: BTreeMap<&str, &PlannedItem> = paper
+        .plan
+        .items
+        .iter()
+        .map(|it| (it.stable_id.as_str(), it))
+        .collect();
+    let items = paper
+        .questions
+        .iter()
+        .map(|q| {
+            let p = planned.get(q.stable_id.as_str());
+            SnapshotItem {
+                item_id: q.stable_id.clone(),
+                stem: q.stem.clone(),
+                answer: Some(q.answer.clone()),
+                options: q
+                    .options
+                    .iter()
+                    .map(|(id, text)| SnapshotOption {
+                        id: id.clone(),
+                        text: text.clone(),
+                    })
+                    .collect(),
+                score: p.map_or(q.score, |pi| pi.score),
+                minutes: Some(q.minutes),
+                difficulty: p.map(|pi| enum_to_str(pi.difficulty)),
+                item_type: p.map(|pi| enum_to_str(pi.item_type)),
+                knowledge_path: p.map(|pi| pi.knowledge_path.clone()),
+            }
+        })
+        .collect();
+    let snapshot = PaperSnapshot {
+        schema_version: drafftink_contracts::PAPER_SNAPSHOT_VERSION,
+        paper_id: paper.paper_id.clone(),
+        commit: paper.commit_hash.clone(),
+        sid: Some(paper.sid.clone()),
+        doc_hash: Some(paper.doc_hash.clone()),
+        title: None,
+        items,
+    };
+    snapshot.validate()?;
+    Ok(snapshot)
+}
+
+/// 枚举 → wire 串（蛇形），与契约 crate 的字符串字段口径一致。
+fn enum_to_str<T: serde::Serialize>(v: T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|x| x.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use item_ports::{CoverageReport, Difficulty, ItemType};
+
+    fn record() -> PaperRecord {
+        PaperRecord {
+            paper_id: "paper-1".into(),
+            school_id: "school-1".into(),
+            repo_id: "repo-1".into(),
+            commit_hash: "commit-1".into(),
+            ref_name: "main".into(),
+            sid: "a".repeat(16),
+            seed: 7,
+            doc_hash: "a".repeat(64),
+            object_key: "papers/school-1/aa/abcdef.odt".into(),
+            blueprint: Blueprint::default(),
+            plan: PaperPlan {
+                items: vec![PlannedItem {
+                    stable_id: "item-9".into(),
+                    blob_hash: "b".repeat(64),
+                    score: 3,
+                    minutes: 2,
+                    knowledge_path: "代数/方程".into(),
+                    difficulty: Difficulty::Medium,
+                    item_type: ItemType::Choice,
+                    locked: false,
+                }],
+                coverage: CoverageReport::default(),
+                seed: 7,
+                fitness: 0.0,
+            },
+            questions: vec![ExportQuestion {
+                stable_id: "item-9".into(),
+                stem: "$x^2$ 等于".into(),
+                answer: "B".into(),
+                options: vec![("A".into(), "1".into()), ("B".into(), "2".into())],
+                score: 3,
+                minutes: 2,
+            }],
+            created_by: "teacher-1".into(),
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn snapshot_merges_plan_meta_into_questions() {
+        let snap = snapshot_from_record(&record()).unwrap();
+        assert_eq!(snap.items.len(), 1);
+        let it = &snap.items[0];
+        assert_eq!(it.item_id, "item-9");
+        assert_eq!(it.knowledge_path.as_deref(), Some("代数/方程"));
+        assert_eq!(it.difficulty.as_deref(), Some("medium"));
+        assert_eq!(it.item_type.as_deref(), Some("choice"));
+        assert_eq!(it.options.len(), 2);
+        assert_eq!(it.score, 3);
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(json.contains("\"schemaVersion\":1"));
+        assert!(json.contains("\"knowledgePath\""));
+        assert!(snap.validate().is_ok());
+    }
+
+    #[test]
+    fn snapshot_survives_question_missing_from_plan() {
+        let mut r = record();
+        r.plan.items.clear();
+        let snap = snapshot_from_record(&r).unwrap();
+        let it = &snap.items[0];
+        assert!(it.difficulty.is_none());
+        assert!(it.item_type.is_none());
+        assert!(it.knowledge_path.is_none());
+        // 分值回退到题目自身分值。
+        assert_eq!(it.score, 3);
+    }
+
+    #[test]
+    fn snapshot_requires_questions() {
+        let mut r = record();
+        r.questions.clear();
+        let err = snapshot_from_record(&r).unwrap_err();
+        assert_eq!(err.code(), "E_ITEM_INVALID_ARGUMENT");
     }
 }
