@@ -58,6 +58,7 @@ cargo run --release -p item-api
 | 事件审计 | `GET /api/events/outbox`、`POST /api/events/ack`、`GET /api/audit`、`POST /api/reviews/{operation_id}/decide` |
 | 知识点 | `GET/POST /api/knowledge/tree`、`GET /api/knowledge/subtree`、`GET /api/knowledge/ancestors` |
 | L3 字段 | `POST /api/items/{stable_id}/l3` |
+| 质量统计 | `POST /api/item-stats/ingest`（`grade.updated` 事件信封 + 逐题统计，按 `event_id` 幂等写 `item_stats`）、`GET /api/item-stats?schoolId=...`（含派生 `qualityScore`） |
 
 ## 数据模型
 
