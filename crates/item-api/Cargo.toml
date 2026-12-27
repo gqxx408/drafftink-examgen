@@ -14,6 +14,7 @@ item-crypto = { workspace = true }
 item-export = { workspace = true }
 item-storage-pg = { workspace = true }
 drafftink-contracts = { workspace = true }
+drafftink-id-client = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 async-trait = { workspace = true }

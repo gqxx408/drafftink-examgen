@@ -41,12 +41,19 @@ jobs:
       # 本仓库通过 path = "../drafftink-contracts" 复用跨产品契约。
       # 主仓库被 checkout 到 $GITHUB_WORKSPACE，contracts 需放到其同级目录，
       # 使 Cargo.toml 的相对路径解析到 $GITHUB_WORKSPACE/../drafftink-contracts。
-      - name: 拉取契约 crate（path 依赖）
+      - name: 拉取契约与身份客户端 crate（path 依赖）
         uses: actions/checkout@v4
         with:
           repository: gqxx408/drafftink-contracts
           ref: main
           path: .deps/drafftink-contracts
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-id
+          ref: main
+          path: .deps/drafftink-id
           fetch-depth: 1
           persist-credentials: false
 
@@ -128,12 +135,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 拉取契约 crate（path 依赖）
+      - name: 拉取契约与身份客户端 crate（path 依赖）
         uses: actions/checkout@v4
         with:
           repository: gqxx408/drafftink-contracts
           ref: main
           path: .deps/drafftink-contracts
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-id
+          ref: main
+          path: .deps/drafftink-id
           fetch-depth: 1
           persist-credentials: false
 

@@ -5,6 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use drafftink_id_client::AuthError;
 use item_ports::ItemError;
 
 pub struct ApiError(pub ItemError);
@@ -14,6 +15,17 @@ pub type ApiResult<T> = Result<T, ApiError>;
 impl From<ItemError> for ApiError {
     fn from(value: ItemError) -> Self {
         Self(value)
+    }
+}
+
+/// 共用验签组件的错误映射：只映射稳定错误码，不回传任何 token 或密钥信息。
+impl From<AuthError> for ApiError {
+    fn from(value: AuthError) -> Self {
+        Self(match value {
+            AuthError::Unauthorized => ItemError::Unauthorized,
+            AuthError::CapabilityExpired => ItemError::CapabilityExpired,
+            AuthError::Internal => ItemError::Internal,
+        })
     }
 }
 

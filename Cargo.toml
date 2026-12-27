@@ -46,6 +46,8 @@ item-api = { path = "crates/item-api" }
 
 # 跨产品契约：DTO / 事件 / 稳定错误码 / norm_latex 唯一事实来源。
 drafftink-contracts = { path = "../drafftink-contracts" }
+# 统一身份验签客户端：全产品线唯一验签实现。
+drafftink-id-client = { path = "../drafftink-id/client" }
 
 # 外部依赖版本收拢。
 serde = { version = "1.0.229", features = ["derive"] }

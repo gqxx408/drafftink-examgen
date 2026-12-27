@@ -100,7 +100,7 @@ pub async fn build_state(config: &Config) -> Result<AppState, Box<dyn std::error
     ));
 
     if let Err(err) = verifier.refresh().await {
-        tracing::warn!(code = err.code(), "身份服务暂不可用，将按需重试");
+        tracing::warn!(error = %err, "身份服务暂不可用，将按需重试");
     }
 
     Ok(AppState {
