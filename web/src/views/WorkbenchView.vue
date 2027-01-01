@@ -4,6 +4,8 @@ import {
   api,
   getToken,
   type Blueprint,
+  type ExportQuestion,
+  type PaperEdition,
   type PaperPlan,
   type PaperRecord,
   type PaperTask,
@@ -30,6 +32,8 @@ const blueprint = ref<Blueprint>({
 const task = ref<PaperTask | null>(null)
 const plan = ref<PaperPlan | null>(null)
 const published = ref<PaperRecord | null>(null)
+const previewQuestions = ref<ExportQuestion[]>([])
+const previewEdition = ref<PaperEdition>('student')
 const commitHash = ref('')
 const error = ref('')
 const busy = ref(false)
@@ -75,6 +79,7 @@ function poll() {
       task.value = t
       if (t.status === 'completed' && t.plan) {
         plan.value = t.plan; busy.value = false; stopTimer()
+        await loadPreview()
         emit('toast', '求解完成', `${t.plan.items.length} 题 · fitness ${t.plan.fitness.toFixed(4)}`, 'ok')
       } else if (t.status === 'cancelled' || t.status === 'failed') {
         busy.value = false; stopTimer()
@@ -94,10 +99,19 @@ async function cancel() {
   } catch (e) { error.value = (e as Error).message }
 }
 
+async function loadPreview() {
+  if (!plan.value) { previewQuestions.value = []; return }
+  try {
+    const r = await api.papers.preview(blueprint.value, plan.value)
+    previewQuestions.value = r.questions
+  } catch (e) { error.value = (e as Error).message }
+}
+
 async function refine(op: RefineOp) {
   if (!plan.value) return
   try {
     plan.value = await api.papers.refine({ blueprint: blueprint.value, plan: plan.value, op })
+    await loadPreview()
     emit('toast', '微调完成', 'coverage 与 fitness 已按同一口径重算', 'ok')
   } catch (e) { error.value = (e as Error).message }
 }
@@ -116,19 +130,36 @@ async function publish() {
   } catch (e) { error.value = (e as Error).message }
 }
 
-async function exportOdt() {
+async function download(url: string, filename: string) {
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${getToken()}` } })
+  if (!response.ok) throw new Error(`导出失败（${response.status}）`)
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(await response.blob())
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(a.href)
+}
+
+async function exportOdt(edition: PaperEdition = 'student') {
   if (!published.value) return
   try {
-    const url = await api.papers.exportUrl(published.value.paperId, props.schoolId)
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${getToken()}` } })
-    if (!response.ok) throw new Error(`导出失败（${response.status}）`)
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(await response.blob())
-    a.download = `${published.value!.paperId}.odt`
-    a.click()
-    URL.revokeObjectURL(a.href)
+    const p = published.value
+    await download(await api.papers.exportUrl(p.paperId, props.schoolId, edition),
+      edition === 'teacher' ? `${p.paperId}-teacher.odt` : `${p.paperId}.odt`)
+    emit('toast', edition === 'teacher' ? '教师版 ODT 已导出' : '学生版 ODT 已导出', p.paperId, 'ok')
   } catch (e) { error.value = (e as Error).message }
 }
+
+async function exportSnapshot() {
+  if (!published.value) return
+  try {
+    const p = published.value
+    await download(await api.papers.snapshotUrl(p.paperId, props.schoolId), `${p.paperId}.snapshot.json`)
+    emit('toast', '试卷快照已导出', '供错题本离线导入', 'ok')
+  } catch (e) { error.value = (e as Error).message }
+}
+
+function printPaper() { window.print() }
 
 const chain = [
   { t: '约束 DSL', s: '知识点 / 难度 / 分值' },
@@ -146,7 +177,9 @@ const chain = [
       <div class="actions">
         <button class="btn" type="button" @click="load">刷新题库</button>
         <button class="btn primary" type="button" :disabled="!canGenerate" @click="generate">{{ busy ? '求解中…' : '求解组卷' }}</button>
-        <button class="btn" type="button" @click="exportOdt" :disabled="!published">导出与归档</button>
+        <button class="btn" type="button" @click="exportOdt('student')" :disabled="!published">学生版 ODT</button>
+        <button class="btn" type="button" @click="exportOdt('teacher')" :disabled="!published">教师版 ODT</button>
+        <button class="btn" type="button" @click="exportSnapshot" :disabled="!published">快照 JSON</button>
       </div>
     </div>
 
@@ -235,6 +268,38 @@ const chain = [
             </div>
           </template>
         </div>
+      </div>
+    </div>
+
+    <!-- 发布前即可查看卷面，学生版/教师版切换；打印样式可直接另存 PDF -->
+    <div class="card print-paper" style="margin-top:16px" v-if="previewQuestions.length">
+      <div class="card-head">
+        <h2>卷面预览</h2>
+        <span class="hint">按同一 plan 从候选池解析，与导出 ODT 同源</span>
+        <div class="right">
+          <button class="btn sm" :class="{ primary: previewEdition === 'student' }" type="button" @click="previewEdition = 'student'">学生版</button>
+          <button class="btn sm" :class="{ primary: previewEdition === 'teacher' }" type="button" @click="previewEdition = 'teacher'">教师版</button>
+          <button class="btn sm" type="button" @click="printPaper">打印 / 另存 PDF</button>
+        </div>
+      </div>
+      <div class="paper-wrap">
+        <article class="paper">
+          <h2>校本题库试卷（{{ previewEdition === 'student' ? '学生版' : '教师版' }}）</h2>
+          <div class="paper-sub">paperId: {{ published?.paperId ?? '草稿' }} ｜ commit: {{ commitHash.trim() || blueprint.refName }} ｜ seed: {{ plan?.seed }}</div>
+          <div class="paper-line"></div>
+          <div v-for="(q, i) in previewQuestions" :key="q.stableId" class="q">
+            <span class="qn">{{ i + 1 }}.</span> [{{ q.score }}分] {{ q.stem }}
+            <span class="qs">{{ q.minutes }} 分钟</span>
+            <div v-if="q.options.length" class="opt"><span v-for="o in q.options" :key="o[0]">{{ o[0] }}．{{ o[1] }}</span></div>
+            <div v-if="previewEdition === 'teacher'" class="ans">
+              答案：{{ q.answer }}<template v-if="q.analysis"> ｜ 解析：{{ q.analysis }}</template>
+            </div>
+            <div v-else class="ans" style="background:#fafafa;border-left-color:#ddd;color:#888">
+              答：________ ｜ 用时 {{ q.minutes }} 分钟
+            </div>
+          </div>
+          <div class="footer-note">产品侧直出 .odt + MathML · LibreOffice 不进程序化生成链路</div>
+        </article>
       </div>
     </div>
 

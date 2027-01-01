@@ -53,7 +53,7 @@ cargo run --release -p item-api
 | 域 | 路由 |
 |---|---|
 | 仓库版本 | `GET/POST /api/repos`、`GET /api/repos/{repo_id}/items`（检索）、`POST /api/repos/{repo_id}/items`（单题录题/改题）、`POST /api/repos/{repo_id}/items/import`（批量导入，单次 ≤500 题）、`GET /api/items/{stable_id}`（完整内容含选项/答案/解析）、`POST /api/repos/{repo_id}/branches`、`/tags`、`/revert`、`/merge-requests`、`POST /api/mr/{mr_id}/merge` |
-| 组卷 | `POST /api/papers/generate`（异步任务）、`POST /api/papers/refine`、`GET /api/papers/tasks/{id}`、`POST /api/papers`、`GET /api/papers/by-ref`、`POST /api/papers/{id}/export` |
+| 组卷 | `POST /api/papers/generate`（异步任务）、`POST /api/papers/preview`（发布前卷面预览）、`POST /api/papers/refine`、`GET /api/papers/tasks/{id}`、`POST /api/papers/tasks/{id}/cancel`、`POST /api/papers`、`GET /api/papers/by-ref`、`POST /api/papers/{id}/export?edition=student\|teacher`（ODT 学生版/教师版） |
 | 卡券公式 | `POST /api/capabilities`、`POST /api/formula/normalize`、`POST /api/formula/evaluate`、`POST /api/formula/assets`、`GET /api/formula/assets/{asset_id}` |
 | 事件审计 | `GET /api/events/outbox`、`POST /api/events/ack`、`GET /api/audit`、`POST /api/reviews/{operation_id}/decide` |
 | 知识点 | `GET/POST /api/knowledge/tree`、`GET /api/knowledge/subtree`、`GET /api/knowledge/ancestors` |

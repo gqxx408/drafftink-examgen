@@ -268,6 +268,11 @@ mod tests {
                 r#"{"schoolId":"school-1","branch":"main","items":[]}"#,
             ),
             ("GET", "/api/items/i1?schoolId=school-1&repoId=math-g7", ""),
+            (
+                "POST",
+                "/api/papers/preview",
+                r#"{"blueprint":{"schoolId":"school-1","repoId":"math-g7","refName":"main","totalScore":100,"maxMinutes":120,"seed":1},"plan":{"items":[],"coverage":{"knowledgeHits":{},"difficultyHits":{},"typeHits":{},"totalScore":0,"estimatedMinutes":0},"seed":1,"fitness":0.0}}"#,
+            ),
         ];
         for (method, uri, body) in cases {
             let response = app

@@ -205,6 +205,18 @@ export interface PaperPlan {
   fitness: number
 }
 
+export interface ExportQuestion {
+  stableId: string
+  stem: string
+  answer: string
+  analysis: string
+  options: [string, string][]
+  score: number
+  minutes: number
+}
+
+export type PaperEdition = 'student' | 'teacher'
+
 export interface PaperTask {
   taskId: string
   schoolId: string
@@ -228,7 +240,7 @@ export interface PaperRecord {
   objectKey: string
   blueprint: Blueprint
   plan: PaperPlan
-  questions: { stableId: string; stem: string; answer: string; options: [string, string][]; score: number; minutes: number }[]
+  questions: ExportQuestion[]
   createdBy: string
   createdAt: string
 }
@@ -366,13 +378,23 @@ export const api = {
         `/papers/tasks/${encodeURIComponent(taskId)}/cancel`,
         { method: 'POST', body: JSON.stringify({ schoolId }) },
       ),
+    // 发布前预览完整卷面题干与选项（不写库）。
+    preview: (blueprint: Blueprint, plan: PaperPlan) =>
+      request<{ questions: ExportQuestion[]; plan: PaperPlan }>('/papers/preview', {
+        method: 'POST',
+        body: JSON.stringify({ blueprint, plan }),
+      }),
     refine: (body: { blueprint: Blueprint; plan: PaperPlan; op: RefineOp }) =>
       request<PaperPlan>('/papers/refine', { method: 'POST', body: JSON.stringify(body) }),
     publish: (body: { schoolId: string; blueprint: Blueprint; plan: PaperPlan; commitHash: string }) =>
       request<PaperRecord>('/papers', { method: 'POST', body: JSON.stringify(body) }),
-    exportUrl: async (paperId: string, schoolId: string) => {
+    exportUrl: async (paperId: string, schoolId: string, edition: PaperEdition = 'student') => {
       const base = await getServerBase()
-      return `${base}/api/papers/${encodeURIComponent(paperId)}/export${qs({ schoolId })}`
+      return `${base}/api/papers/${encodeURIComponent(paperId)}/export${qs({ schoolId, edition })}`
+    },
+    snapshotUrl: async (paperId: string, schoolId: string) => {
+      const base = await getServerBase()
+      return `${base}/api/papers/${encodeURIComponent(paperId)}/export${qs({ schoolId, format: 'snapshot' })}`
     },
     // 试卷卡深链：只接受 capability token（不是 access token），按引用取内容。
     byRef: (paperId: string, commit: string, sid: string) =>

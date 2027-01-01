@@ -7,4 +7,6 @@ pub mod mathml;
 pub mod odf;
 
 pub use mathml::latex_to_mathml;
-pub use odf::{export_odt, read_content_xml, read_template, ExportInput, ExportedDoc, OdfTemplate};
+pub use odf::{
+    export_odt, read_content_xml, read_template, ExportInput, ExportedDoc, OdfTemplate, PaperEdition,
+};

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use drafftink_contracts::{Actor, PaperSnapshot, SnapshotItem, SnapshotOption};
 use item_domain::{diagnose_shortage, generate_plan, validate_blueprint};
-use item_export::{export_odt, ExportInput, ExportedDoc};
+use item_export::{export_odt, ExportInput, ExportedDoc, PaperEdition};
 use item_ports::{
     Blueprint, CandidateSource, Clock, ExportQuestion, IdGenerator, ItemError, ObjectHash,
     PaperPlan, PaperRecord, PaperStore, PlannedItem, StableId,
@@ -97,17 +97,12 @@ where
         item_domain::refine_plan(plan, blueprint, &candidates, op)
     }
 
-    /// 发布：按 plan 顺序固化题目内容，生成 ODF 的 doc_hash 与 sid，写不可变记录。
-    pub async fn publish(
+    /// 按 plan 顺序从候选池解析题目内容（题干/选项/答案/解析）；预览与发布共用同一口径。
+    async fn materialize_questions(
         &self,
-        actor: &Actor,
         blueprint: &Blueprint,
         plan: &PaperPlan,
-        commit_hash: &ObjectHash,
-    ) -> Result<PaperRecord, ItemError> {
-        if !actor.scope.allows_school(&blueprint.school_id) {
-            return Err(ItemError::ScopeDenied);
-        }
+    ) -> Result<Vec<ExportQuestion>, ItemError> {
         let candidates = self
             .candidates
             .collect_candidates(
@@ -126,6 +121,7 @@ where
                 stable_id: item.stable_id.clone(),
                 stem: candidate.content.stem.clone(),
                 answer: candidate.content.answer.clone(),
+                analysis: candidate.content.analysis.clone(),
                 options: candidate
                     .content
                     .options
@@ -136,6 +132,35 @@ where
                 minutes: item.minutes,
             });
         }
+        Ok(questions)
+    }
+
+    /// 发布前预览：解析出完整卷面题目，不写库、不生成 doc_hash。
+    pub async fn preview(
+        &self,
+        actor: &Actor,
+        blueprint: &Blueprint,
+        plan: &PaperPlan,
+    ) -> Result<Vec<ExportQuestion>, ItemError> {
+        if !actor.scope.allows_school(&blueprint.school_id) {
+            return Err(ItemError::ScopeDenied);
+        }
+        validate_blueprint(blueprint)?;
+        self.materialize_questions(blueprint, plan).await
+    }
+
+    /// 发布：按 plan 顺序固化题目内容，生成 ODF 的 doc_hash 与 sid，写不可变记录。
+    pub async fn publish(
+        &self,
+        actor: &Actor,
+        blueprint: &Blueprint,
+        plan: &PaperPlan,
+        commit_hash: &ObjectHash,
+    ) -> Result<PaperRecord, ItemError> {
+        if !actor.scope.allows_school(&blueprint.school_id) {
+            return Err(ItemError::ScopeDenied);
+        }
+        let questions = self.materialize_questions(blueprint, plan).await?;
 
         let paper_id = self.ids.new_id();
         let doc = export_odt(&ExportInput {
@@ -143,6 +168,7 @@ where
             title: "校本题库试卷",
             school_id: &blueprint.school_id,
             commit: commit_hash,
+            edition: PaperEdition::Student,
             plan,
             questions: &questions,
             template: None,
@@ -168,12 +194,24 @@ where
     }
 
     /// 按已发布记录重放导出：内容与 doc_hash 一一对应，不依赖 ref 当前指向。
+    /// 默认学生版；`export_with_edition` 可指定教师版。
     pub fn export(&self, paper: &PaperRecord) -> Result<ExportedDoc, ItemError> {
+        self.export_with_edition(paper, PaperEdition::Student)
+    }
+
+    /// 按版本导出学生版 / 教师版 ODT。两版由同一不可变快照重放，
+    /// 学生版绝不写入答案与解析。
+    pub fn export_with_edition(
+        &self,
+        paper: &PaperRecord,
+        edition: PaperEdition,
+    ) -> Result<ExportedDoc, ItemError> {
         export_odt(&ExportInput {
             paper_id: &paper.paper_id,
             title: "校本题库试卷",
             school_id: &paper.school_id,
             commit: &paper.commit_hash,
+            edition,
             plan: &paper.plan,
             questions: &paper.questions,
             template: None,
@@ -279,6 +317,7 @@ mod tests {
                 stable_id: "item-9".into(),
                 stem: "$x^2$ 等于".into(),
                 answer: "B".into(),
+                analysis: "x^2=4 取正值".into(),
                 options: vec![("A".into(), "1".into()), ("B".into(), "2".into())],
                 score: 3,
                 minutes: 2,

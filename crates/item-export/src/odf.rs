@@ -9,12 +9,21 @@ use zip::{write::FileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::mathml::latex_to_mathml;
 
+/// 导出版本：学生版不含答案与解析；教师版附参考答案与解析。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaperEdition {
+    #[default]
+    Student,
+    Teacher,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportInput<'a> {
     pub paper_id: &'a str,
     pub title: &'a str,
     pub school_id: &'a str,
     pub commit: &'a str,
+    pub edition: PaperEdition,
     pub plan: &'a PaperPlan,
     /// 与 `plan.items` 顺序一致；由服务端按 blob_hash 解析后传入。
     pub questions: &'a [ExportQuestion],
@@ -98,9 +107,14 @@ fn content_xml(input: &ExportInput<'_>) -> String {
     body.push_str("office:version=\"1.3\">");
     body.push_str("<office:body><office:text>");
 
+    let edition_label = match input.edition {
+        PaperEdition::Student => "（学生版）",
+        PaperEdition::Teacher => "（教师版）",
+    };
     body.push_str(&format!(
-        "<text:h text:outline-level=\"1\">{}</text:h>",
-        escape(input.title)
+        "<text:h text:outline-level=\"1\">{}{}</text:h>",
+        escape(input.title),
+        edition_label
     ));
     body.push_str(&format!(
         "<text:p>paperId: {} ｜ commit: {} ｜ seed: {} ｜ schoolId: {}</text:p>",
@@ -143,14 +157,36 @@ fn content_xml(input: &ExportInput<'_>) -> String {
         let _ = item; // 顺序由 zip 保证；分值/时长以 question 为准。
     }
 
+    if input.edition == PaperEdition::Teacher {
+        // 教师版：逐题给出参考答案与解析；学生版绝不进入此分支。
+        body.push_str("<text:h text:outline-level=\"2\">参考答案与解析</text:h>");
+        for (index, question) in input.questions.iter().enumerate() {
+            body.push_str(&format!(
+                "<text:p>{}. {} ｜ {} 分{}</text:p>",
+                index + 1,
+                render_inline(&question.answer),
+                question.score,
+                if question.analysis.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" ｜ 解析：{}", render_inline(&question.analysis))
+                }
+            ));
+        }
+    }
+
     body.push_str("<text:h text:outline-level=\"2\">答题卡</text:h>");
     for (index, question) in input.questions.iter().enumerate() {
+        let answer_cell = match input.edition {
+            PaperEdition::Student => "________".to_owned(),
+            PaperEdition::Teacher => render_inline(&question.answer),
+        };
         body.push_str(&format!(
-            "<text:p>{}. 答案：________ ｜ 用时 {} 分钟</text:p>",
+            "<text:p>{}. 答案：{} ｜ 用时 {} 分钟</text:p>",
             index + 1,
+            answer_cell,
             question.minutes
         ));
-        let _ = &question.answer; // 答案不进学生卷正文，仅用于教师版导出。
     }
 
     body.push_str("<text:h text:outline-level=\"2\">组卷报告</text:h>");
@@ -305,6 +341,7 @@ mod tests {
             stable_id: "i1".to_owned(),
             stem: r"求 $\frac{a}{b}$ 的值".to_owned(),
             answer: "A".to_owned(),
+            analysis: "由韦达定理可得".to_owned(),
             options: vec![("A".to_owned(), r"$\alpha$".to_owned())],
             score: 100,
             minutes: 90,
@@ -317,6 +354,7 @@ mod tests {
             title: "七年级数学期中试卷",
             school_id: "school-1",
             commit: "commit-1",
+            edition: PaperEdition::Student,
             plan,
             questions,
             template: None,
@@ -397,5 +435,34 @@ mod tests {
     fn unclosed_formula_is_marked_not_silently_dropped() {
         let rendered = render_inline("题干 $未闭合");
         assert!(rendered.contains("unclosed-formula"));
+    }
+
+    #[test]
+    fn student_edition_never_leaks_answer_or_analysis() {
+        let plan = sample_plan();
+        let questions = vec![sample_question()];
+        let doc = export_odt(&sample_input(&plan, &questions)).unwrap();
+        let xml = read_content_xml(&doc.odt).unwrap();
+        assert!(xml.contains("学生版"));
+        assert!(!xml.contains("参考答案与解析"));
+        assert!(!xml.contains("由韦达定理可得"), "学生版不得泄露解析");
+        assert!(xml.contains("答案：________"), "学生版答题卡留空");
+    }
+
+    #[test]
+    fn teacher_edition_includes_answer_analysis_and_distinct_hash() {
+        let plan = sample_plan();
+        let questions = vec![sample_question()];
+        let student = export_odt(&sample_input(&plan, &questions)).unwrap();
+        let mut teacher_input = sample_input(&plan, &questions);
+        teacher_input.edition = PaperEdition::Teacher;
+        let teacher = export_odt(&teacher_input).unwrap();
+
+        let xml = read_content_xml(&teacher.odt).unwrap();
+        assert!(xml.contains("教师版"));
+        assert!(xml.contains("参考答案与解析"));
+        assert!(xml.contains("由韦达定理可得"));
+        assert!(xml.contains("答案：A"), "教师版答题卡给出答案");
+        assert_ne!(student.doc_hash, teacher.doc_hash, "两版内容不同则哈希必须不同");
     }
 }

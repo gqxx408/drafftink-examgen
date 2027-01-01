@@ -357,6 +357,9 @@ pub struct ExportQuestion {
     pub stable_id: StableId,
     pub stem: String,
     pub answer: String,
+    /// 教师版答案解析；学生版导出绝不写入正文。默认空串兼容旧快照。
+    #[serde(default)]
+    pub analysis: String,
     pub options: Vec<(String, String)>,
     pub score: i32,
     pub minutes: i32,

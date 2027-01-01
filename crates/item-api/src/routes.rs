@@ -45,6 +45,9 @@ struct ExportQuery {
     /// `snapshot` 返回错题本可离线消费的试卷快照（JSON）；默认 ODT。
     #[serde(default)]
     format: Option<String>,
+    /// ODT 版次：`student`（默认，不含答案）或 `teacher`（含答案与解析）。
+    #[serde(default)]
+    edition: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -176,6 +179,7 @@ fn router_inner(state: AppState, include_health: bool) -> Router {
         .route("/api/repos/{repo_id}/merge-requests", post(open_mr))
         .route("/api/mr/{mr_id}/merge", post(merge_mr))
         .route("/api/papers/generate", post(generate_paper))
+        .route("/api/papers/preview", post(preview_paper))
         .route("/api/papers/refine", post(refine_paper))
         .route("/api/papers/tasks/{task_id}", get(get_paper_task))
         .route(
@@ -671,6 +675,31 @@ async fn publish_paper(
     Ok(Json(paper))
 }
 
+/// POST /api/papers/preview —— 发布前按 plan 解析完整卷面题目，不写库。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewPaperBody {
+    blueprint: Blueprint,
+    plan: PaperPlan,
+}
+
+async fn preview_paper(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<PreviewPaperBody>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_school(&actor, &body.blueprint.school_id)?;
+    let questions = state
+        .papers
+        .preview(&actor, &body.blueprint, &body.plan)
+        .await?;
+    Ok(Json(serde_json::json!({
+        "questions": questions,
+        "plan": body.plan,
+    })))
+}
+
 async fn export_paper(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -699,14 +728,24 @@ async fn export_paper(
             .body(Body::from(bytes))
             .map_err(|_| ApiError(ItemError::Internal));
     }
-    let doc = state.papers.export(&paper)?;
+    let edition = match query.edition.as_deref().unwrap_or("student") {
+        "student" => item_export::PaperEdition::Student,
+        "teacher" => item_export::PaperEdition::Teacher,
+        _ => return Err(ApiError(ItemError::InvalidArgument)),
+    };
+    let doc = state.papers.export_with_edition(&paper, edition)?;
+    let filename = match edition {
+        item_export::PaperEdition::Student => format!("{paper_id}.odt"),
+        item_export::PaperEdition::Teacher => format!("{paper_id}-teacher.odt"),
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header("content-type", "application/vnd.oasis.opendocument.text")
-        .header(
-            "content-disposition",
-            format!("attachment; filename=\"{paper_id}.odt\""),
-        )
+        .header("x-edition", match edition {
+            item_export::PaperEdition::Student => "student",
+            item_export::PaperEdition::Teacher => "teacher",
+        })
+        .header("content-disposition", format!("attachment; filename=\"{filename}\""))
         .header("x-doc-hash", doc.doc_hash)
         .header("x-sid", paper.sid)
         .body(Body::from(doc.odt))

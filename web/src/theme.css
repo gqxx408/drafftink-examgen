@@ -180,6 +180,28 @@ textarea { min-height: 70px; resize: vertical; }
 .state-chip.NeedsReview { background: var(--warn-soft); color: #f0bc73; }
 .state-chip.Empty { background: var(--danger-soft); color: #f0928a; }
 
+.paper-wrap { background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: flex; justify-content: center; }
+.paper { background: #fff; color: #1a1a1a; width: 100%; max-width: 620px; padding: 34px 38px; box-shadow: 0 6px 26px rgba(0,0,0,.45); font-size: 13px; line-height: 1.85; }
+.paper h2 { text-align: center; font-size: 17px; margin: 0 0 4px; letter-spacing: 2px; }
+.paper .paper-sub { text-align: center; color: #666; font-size: 11px; margin-bottom: 14px; }
+.paper .paper-line { border-bottom: 1.5px solid #222; margin: 8px 0 16px; }
+.paper .q { margin-bottom: 14px; }
+.paper .q .qn { display: inline-block; min-width: 24px; font-weight: 600; }
+.paper .q .qs { float: right; color: #888; font-size: 11px; }
+.paper .opt { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; padding-left: 26px; color: #333; }
+.paper .ans { background: #f4f8f4; border-left: 3px solid #46ba61; padding: 5px 10px; margin: 6px 0 0 26px; font-size: 12px; color: #234; }
+.paper .footer-note { margin-top: 26px; border-top: 1px dashed #bbb; padding-top: 8px; color: #999; font-size: 10px; text-align: center; }
+
+@media print {
+  html, body, #app { height: auto; overflow: visible; background: #fff; }
+  .topbar, .sidebar, .page-head, .toast-host, .footer,
+  .main > .grid, .main > .card:not(.print-paper), .card-head { display: none !important; }
+  .workbench, .shell, .main { display: block; height: auto; overflow: visible; padding: 0; }
+  .card.print-paper { border: 0; padding: 0; background: #fff; }
+  .paper-wrap { border: 0; background: #fff; padding: 0; }
+  .paper { box-shadow: none; max-width: none; padding: 0; }
+}
+
 .matrix { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11.5px; }
 .matrix th, .matrix td { border: 1px solid var(--line); padding: 7px 6px; text-align: center; }
 .matrix th { background: var(--bg-3); color: var(--fg-3); font-weight: 600; font-size: 10.5px; }
