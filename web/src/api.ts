@@ -269,6 +269,18 @@ export type RefineOp =
 
 // ------------------------------------------------------------------ API
 
+/** CTT 题目统计与派生质量分（P3 由 quickmark 阅卷经 grade.updated 回流）。 */
+export interface ItemStatRecord {
+  schoolId: string
+  stableId: string
+  usedCount: number
+  minutes: number
+  correctRate: number
+  discrimination: number
+  qualityScore: number
+  updatedAt: string
+}
+
 export const api = {
   // 服务端把 /health 注册在根路径（网关也由此提供），不在 /api 前缀下。
   health: () =>
@@ -375,6 +387,9 @@ export const api = {
 
   audit: (schoolId: string, limit = 50) =>
     request<AuditRecord[]>(`/audit${qs({ schoolId, limit })}`),
+
+  itemStats: (schoolId: string) =>
+    request<ItemStatRecord[]>(`/item-stats${qs({ schoolId })}`),
 
   reviews: {
     decide: (operationId: string, schoolId: string, approved: boolean, reason: string) =>

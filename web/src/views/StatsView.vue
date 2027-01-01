@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { api, type KnowledgeNode, type Repo, type SearchHit } from '../api'
+import { computed, onMounted, ref, watch } from 'vue'
+import { api, type ItemStatRecord, type KnowledgeNode, type Repo, type SearchHit } from '../api'
 
 const props = defineProps<{ schoolId: string }>()
 
@@ -12,6 +12,14 @@ const selectedPath = ref('')
 const subtree = ref<string[]>([])
 const ancestors = ref<string[]>([])
 const error = ref('')
+const itemStats = ref<ItemStatRecord[]>([])
+const statError = ref('')
+
+async function loadItemStats() {
+  statError.value = ''
+  try { itemStats.value = await api.itemStats(props.schoolId) }
+  catch (e) { statError.value = (e as Error).message }
+}
 
 onMounted(async () => {
   error.value = ''
@@ -21,7 +29,10 @@ onMounted(async () => {
     nodes.value = n
     if (r.length) { selected.value = r[0]!.repoId; await loadItems() }
   } catch (e) { error.value = (e as Error).message }
+  await loadItemStats()
 })
+
+watch(() => props.schoolId, () => { void loadItemStats() })
 
 async function loadItems() {
   if (!selected.value) return
@@ -51,7 +62,7 @@ const maxCount = computed(() => Math.max(1, ...coverage.value.map(c => c.count))
 <template>
   <section>
     <div class="page-head">
-      <div><h1>质量分析</h1><div class="sub">知识点覆盖度来自真实题库 · 版本与公式基线可核 · S-P / CTT 明细为 [设计] 未接入</div></div>
+      <div><h1>质量分析</h1><div class="sub">知识点覆盖度来自真实题库 · CTT 正确率/区分度/质量分来自 quickmark 阅卷回流 · S-P 表为 [设计] 未接入</div></div>
       <div class="actions">
         <select v-model="selected" style="width:200px" @change="loadItems"><option v-for="r in repos" :key="r.repoId" :value="r.repoId">{{ r.name }}</option></select>
       </div>
@@ -94,8 +105,31 @@ const maxCount = computed(() => Math.max(1, ...coverage.value.map(c => c.count))
         </div>
 
         <div class="card">
-          <div class="card-head"><h3>S-P 表 / CTT p·D 明细 / .ods 多 sheet 导出</h3><span class="tag amber">[设计] 未接入</span></div>
-          <div class="notice">后端目前没有统计端点：题目检索只返回 L2 字段（不含作答明细），因此 p 值、区分度 D 与 S-P 矩阵无法在控制台计算。数据落地后按 <code>item_stat</code> 接入，导出走产品侧直出 <code>.ods</code>，不经 LibreOffice。</div>
+          <div class="card-head">
+            <h3>质量分回流（CTT · P3）</h3>
+            <button class="btn sm" type="button" @click="loadItemStats">刷新</button>
+          </div>
+          <div class="notice">quickmark 阅卷产生的逐题正确率/区分度经 <code>grade.updated</code> 事件回流写入 <code>item_stats</code>；质量分 = 0.45×正确率 + 0.35×区分度 + 0.20×(1−min(使用次数/100,1))。</div>
+          <p v-if="statError" class="err">{{ statError }}</p>
+          <table class="tbl" style="margin-top:10px">
+            <thead><tr><th>stableId</th><th class="num">使用</th><th class="num">正确率</th><th class="num">区分度</th><th class="num">质量分</th><th>更新时间</th></tr></thead>
+            <tbody>
+              <tr v-for="s in itemStats" :key="s.stableId">
+                <td class="mono">{{ s.stableId }}</td>
+                <td class="num">{{ s.usedCount }}</td>
+                <td class="num">{{ (s.correctRate * 100).toFixed(1) }}%</td>
+                <td class="num">{{ s.discrimination.toFixed(3) }}</td>
+                <td class="num"><b>{{ s.qualityScore.toFixed(3) }}</b></td>
+                <td class="tiny muted">{{ s.updatedAt }}</td>
+              </tr>
+              <tr v-if="!itemStats.length"><td colspan="6" class="empty">暂无回流统计（等待 quickmark 阅卷事件）</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>S-P 表 / .ods 多 sheet 导出</h3><span class="tag amber">[设计] 未接入</span></div>
+          <div class="notice">S-P 矩阵与产品侧直出 <code>.ods</code> 尚未接入；逐题 p 值/区分度已由上方 <code>item_stats</code> 提供。</div>
         </div>
       </div>
     </div>
