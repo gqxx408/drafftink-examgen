@@ -323,6 +323,15 @@ export const api = {
   health: () =>
     request<{ status: string; service: string; schemaVersion: number }>('/health', undefined, true),
 
+  candidates: (repoId: string, schoolId: string, refName = 'main') =>
+    request<{
+      total: number
+      refName: string
+      byKnowledge: Record<string, number>
+      byDifficulty: Record<string, number>
+      byType: Record<string, number>
+    }>(`/repos/${encodeURIComponent(repoId)}/candidates${qs({ schoolId, refName })}`),
+
   repos: {
     list: (schoolId: string) => request<Repo[]>(`/repos${qs({ schoolId })}`),
     create: (body: { schoolId: string; repoId: string; name: string; defaultBranch?: string }) =>
@@ -378,6 +387,12 @@ export const api = {
         `/papers/tasks/${encodeURIComponent(taskId)}/cancel`,
         { method: 'POST', body: JSON.stringify({ schoolId }) },
       ),
+    // 蓝图缺口诊断（不写库）。
+    diagnose: (blueprint: Blueprint) =>
+      request<{ reasons: string[] }>('/papers/diagnose', {
+        method: 'POST',
+        body: JSON.stringify(blueprint),
+      }),
     // 发布前预览完整卷面题干与选项（不写库）。
     preview: (blueprint: Blueprint, plan: PaperPlan) =>
       request<{ questions: ExportQuestion[]; plan: PaperPlan }>('/papers/preview', {

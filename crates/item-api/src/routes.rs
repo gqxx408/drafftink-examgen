@@ -18,7 +18,7 @@ use item_core::{
     validate_tree, EvalSample,
 };
 use item_ports::{
-    Blueprint, CapabilityAudit, CapabilityAuditStore, CommitRecord, Difficulty, FormulaAssetRecord,
+    Blueprint, CandidateSource, CapabilityAudit, CapabilityAuditStore, CommitRecord, Difficulty, FormulaAssetRecord,
     FormulaAssetStore, FormulaReview, GitStore, ItemContent, ItemError, ItemQuery, ItemStatEntry,
     ItemStatRecord, ItemStatsStore, ItemType, KnowledgeNode, KnowledgeTreeStore, Page, PaperPlan,
     PaperRecord, PaperStore, PaperTask, RefineOp, Repo, RepoStore, SearchFilter, SearchHit,
@@ -168,6 +168,7 @@ fn router_inner(state: AppState, include_health: bool) -> Router {
         .route("/api/repos", get(list_repos).post(create_repo))
         .route("/api/repos/{repo_id}/items", get(list_items).post(create_item))
         .route("/api/repos/{repo_id}/items/import", post(import_items))
+        .route("/api/repos/{repo_id}/candidates", get(candidate_stats))
         .route("/api/items/{stable_id}", get(get_item_detail))
         .route(
             "/api/repos/{repo_id}/commits",
@@ -180,6 +181,7 @@ fn router_inner(state: AppState, include_health: bool) -> Router {
         .route("/api/mr/{mr_id}/merge", post(merge_mr))
         .route("/api/papers/generate", post(generate_paper))
         .route("/api/papers/preview", post(preview_paper))
+        .route("/api/papers/diagnose", post(diagnose_paper))
         .route("/api/papers/refine", post(refine_paper))
         .route("/api/papers/tasks/{task_id}", get(get_paper_task))
         .route(
@@ -673,6 +675,71 @@ async fn publish_paper(
         )
         .await?;
     Ok(Json(paper))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CandidateQuery {
+    school_id: String,
+    #[serde(default = "default_branch_name")]
+    ref_name: String,
+}
+
+fn default_branch_name() -> String {
+    "main".to_owned()
+}
+
+/// GET /api/repos/{repo_id}/candidates —— 候选池统计（按知识点/难度/题型），
+/// 与求解器使用同一 CandidateSource 口径，供组卷前评估题量是否充足。
+async fn candidate_stats(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(repo_id): Path<String>,
+    Query(query): Query<CandidateQuery>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_school(&actor, &query.school_id)?;
+    let candidates = state
+        .store
+        .collect_candidates(&query.school_id, &repo_id, &query.ref_name)
+        .await?;
+    let mut by_knowledge: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_difficulty: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_type: BTreeMap<String, usize> = BTreeMap::new();
+    for c in &candidates {
+        for path in &c.content.knowledge_points {
+            *by_knowledge.entry(path.clone()).or_default() += 1;
+        }
+        let diff = serde_json::to_value(c.content.difficulty)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let itype = serde_json::to_value(c.content.item_type)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        *by_difficulty.entry(diff).or_default() += 1;
+        *by_type.entry(itype).or_default() += 1;
+    }
+    Ok(Json(serde_json::json!({
+        "total": candidates.len(),
+        "refName": query.ref_name,
+        "byKnowledge": by_knowledge,
+        "byDifficulty": by_difficulty,
+        "byType": by_type,
+    })))
+}
+
+/// POST /api/papers/diagnose —— 蓝图缺口诊断（具体知识点候选不足原因）。
+async fn diagnose_paper(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Blueprint>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_school(&actor, &body.school_id)?;
+    let reasons = state.papers.diagnose(&actor, &body).await?;
+    Ok(Json(serde_json::json!({ "reasons": reasons })))
 }
 
 /// POST /api/papers/preview —— 发布前按 plan 解析完整卷面题目，不写库。

@@ -135,6 +135,28 @@ where
         Ok(questions)
     }
 
+    /// 诊断蓝图缺口：按候选池给出具体原因（如知识点候选不足），不写库。
+    /// 与 generate 的无解诊断共用 domain 口径，供前端在求解前提示。
+    pub async fn diagnose(
+        &self,
+        actor: &Actor,
+        blueprint: &Blueprint,
+    ) -> Result<Vec<String>, ItemError> {
+        if !actor.scope.allows_school(&blueprint.school_id) {
+            return Err(ItemError::ScopeDenied);
+        }
+        validate_blueprint(blueprint)?;
+        let candidates = self
+            .candidates
+            .collect_candidates(
+                &blueprint.school_id,
+                &blueprint.repo_id,
+                &blueprint.ref_name,
+            )
+            .await?;
+        Ok(diagnose_shortage(blueprint, &candidates))
+    }
+
     /// 发布前预览：解析出完整卷面题目，不写库、不生成 doc_hash。
     pub async fn preview(
         &self,

@@ -273,6 +273,16 @@ mod tests {
                 "/api/papers/preview",
                 r#"{"blueprint":{"schoolId":"school-1","repoId":"math-g7","refName":"main","totalScore":100,"maxMinutes":120,"seed":1},"plan":{"items":[],"coverage":{"knowledgeHits":{},"difficultyHits":{},"typeHits":{},"totalScore":0,"estimatedMinutes":0},"seed":1,"fitness":0.0}}"#,
             ),
+            (
+                "GET",
+                "/api/repos/math-g7/candidates?schoolId=school-1",
+                "",
+            ),
+            (
+                "POST",
+                "/api/papers/diagnose",
+                r#"{"schoolId":"school-1","repoId":"math-g7","refName":"main","totalScore":100,"maxMinutes":120,"seed":1}"#,
+            ),
         ];
         for (method, uri, body) in cases {
             let response = app
