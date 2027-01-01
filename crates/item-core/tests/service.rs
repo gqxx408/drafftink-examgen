@@ -713,3 +713,65 @@ async fn claims_from_different_school_are_denied() {
         .unwrap_err();
     assert_eq!(err, ItemError::ScopeDenied);
 }
+
+#[tokio::test]
+async fn item_ingest_roundtrip_single_and_batch() {
+    use item_ports::GitStore;
+
+    let (store, service) = seed(false).await;
+    let school = "school-1".to_owned();
+    let repo = "math-g7".to_owned();
+
+    // 单题录题：由 core 生成 stable_id，写完可用 get_item + get_blob 读回完整内容。
+    let id = service.new_stable_id();
+    assert!(!id.is_empty());
+    let item = ItemContent {
+        stem: "方程 x^2-5x+6=0 的两根之和为".to_owned(),
+        answer: "5".to_owned(),
+        analysis: "由韦达定理 x1+x2=5".to_owned(),
+        score: 3,
+        ..content("stem")
+    };
+    let commit = service
+        .commit(
+            &actor(),
+            &school,
+            &repo,
+            "main",
+            "录题",
+            &[(id.clone(), Some(item.clone()))],
+        )
+        .await
+        .unwrap();
+    let record = store.get_item(&school, &repo, &id).await.unwrap().unwrap();
+    let blob = store.get_blob(&school, &record.current_blob).await.unwrap().unwrap();
+    let restored: ItemContent = serde_json::from_value(blob.content).unwrap();
+    assert_eq!(restored, item, "详情读取应还原选项/答案/解析完整内容");
+    assert_eq!(
+        record.current_blob,
+        item_domain::content_hash(&item.to_value()),
+        "blob 哈希必须是 Canonical JSON 的 SHA-256"
+    );
+
+    // 批量录题：一次 commit 写入多题，逐题可回读且共享同一 commit。
+    let a = service.new_stable_id();
+    let b = service.new_stable_id();
+    assert_ne!(a, b);
+    let batch = service
+        .commit(
+            &actor(),
+            &school,
+            &repo,
+            "main",
+            "批量录题",
+            &[
+                (a.clone(), Some(content("第一题"))),
+                (b.clone(), Some(content("第二题"))),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_ne!(batch.hash, commit.hash);
+    assert_eq!(stem_of(&store, &batch, &a).await, "第一题");
+    assert_eq!(stem_of(&store, &batch, &b).await, "第二题");
+}

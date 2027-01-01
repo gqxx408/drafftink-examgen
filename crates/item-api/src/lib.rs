@@ -252,4 +252,37 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
+
+    #[tokio::test]
+    async fn item_ingest_endpoints_deny_missing_token() {
+        let app = router(test_state());
+        let cases = [
+            (
+                "POST",
+                "/api/repos/math-g7/items",
+                r#"{"schoolId":"school-1","branch":"main","content":{"stem":"1+1=","answer":"2"}}"#,
+            ),
+            (
+                "POST",
+                "/api/repos/math-g7/items/import",
+                r#"{"schoolId":"school-1","branch":"main","items":[]}"#,
+            ),
+            ("GET", "/api/items/i1?schoolId=school-1&repoId=math-g7", ""),
+        ];
+        for (method, uri, body) in cases {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {uri}");
+        }
+    }
 }

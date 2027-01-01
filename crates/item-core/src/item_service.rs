@@ -55,6 +55,11 @@ where
         }
     }
 
+    /// 生成新的题目 stable_id；由注入的 IdGenerator 提供，调用方不碰具体 ID 实现。
+    pub fn new_stable_id(&self) -> StableId {
+        self.ids.new_id()
+    }
+
     fn ensure_write(actor: &Actor, school_id: &SchoolId) -> Result<(), ItemError> {
         if !actor.scope.allows_school(school_id) {
             return Err(ItemError::ScopeDenied);

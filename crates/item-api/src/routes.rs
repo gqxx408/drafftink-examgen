@@ -163,7 +163,9 @@ pub fn router(state: AppState) -> Router {
 fn router_inner(state: AppState, include_health: bool) -> Router {
     let mut r = Router::new()
         .route("/api/repos", get(list_repos).post(create_repo))
-        .route("/api/repos/{repo_id}/items", get(list_items))
+        .route("/api/repos/{repo_id}/items", get(list_items).post(create_item))
+        .route("/api/repos/{repo_id}/items/import", post(import_items))
+        .route("/api/items/{stable_id}", get(get_item_detail))
         .route(
             "/api/repos/{repo_id}/commits",
             get(list_commits).post(create_commit),
@@ -1127,4 +1129,158 @@ async fn list_knowledge_ancestors(
     let actor = authenticate(&state, &headers).await?;
     require_school(&actor, &query.school_id)?;
     Ok(Json(ancestor_paths(&query.path)))
+}
+
+// ------------------------------------------------------------ 录题闭环
+
+/// 单题新增/编辑请求。省略 stable_id 时由 core 的 IdGenerator 生成。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PutItemBody {
+    school_id: String,
+    branch: String,
+    stable_id: Option<StableId>,
+    content: ItemContent,
+    message: Option<String>,
+}
+
+/// POST /api/repos/{repo_id}/items —— 录题/改题的便捷入口。
+/// 复用 ItemService::commit，保证内容寻址、Canonical JSON、Git 对象层与版本历史口径不变。
+async fn create_item(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(repo_id): Path<String>,
+    Json(body): Json<PutItemBody>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_write(&actor)?;
+    require_school(&actor, &body.school_id)?;
+    if body.branch.trim().is_empty() || body.content.stem.trim().is_empty() {
+        return Err(ApiError(ItemError::InvalidArgument));
+    }
+    let stable_id = body
+        .stable_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| state.items.new_stable_id());
+    let message = body.message.unwrap_or_else(|| format!("录题：{}", stable_id));
+    let changes = vec![(stable_id.clone(), Some(body.content.clone()))];
+    let commit = state
+        .items
+        .commit(
+            &actor,
+            &body.school_id,
+            &repo_id,
+            &body.branch,
+            &message,
+            &changes,
+        )
+        .await?;
+    Ok(Json(serde_json::json!({
+        "stableId": stable_id,
+        "repoId": repo_id,
+        "branch": body.branch,
+        "content": body.content,
+        "commitHash": commit.hash,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportItemEntry {
+    stable_id: Option<StableId>,
+    content: ItemContent,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportItemsBody {
+    school_id: String,
+    branch: String,
+    message: Option<String>,
+    items: Vec<ImportItemEntry>,
+}
+
+/// POST /api/repos/{repo_id}/items/import —— 批量录题，单次 commit 写入（上限 500 题）。
+async fn import_items(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(repo_id): Path<String>,
+    Json(body): Json<ImportItemsBody>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_write(&actor)?;
+    require_school(&actor, &body.school_id)?;
+    if body.branch.trim().is_empty() || body.items.is_empty() || body.items.len() > 500 {
+        return Err(ApiError(ItemError::InvalidArgument));
+    }
+    let mut changes = Vec::with_capacity(body.items.len());
+    let mut ids = Vec::with_capacity(body.items.len());
+    for entry in body.items {
+        if entry.content.stem.trim().is_empty() {
+            return Err(ApiError(ItemError::InvalidArgument));
+        }
+        let id = entry
+            .stable_id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| state.items.new_stable_id());
+        ids.push(id.clone());
+        changes.push((id, Some(entry.content)));
+    }
+    let message = body
+        .message
+        .unwrap_or_else(|| format!("批量录题：{} 题", ids.len()));
+    let commit = state
+        .items
+        .commit(
+            &actor,
+            &body.school_id,
+            &repo_id,
+            &body.branch,
+            &message,
+            &changes,
+        )
+        .await?;
+    Ok(Json(serde_json::json!({
+        "imported": ids.len(),
+        "stableIds": ids,
+        "commitHash": commit.hash,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemDetailQuery {
+    school_id: String,
+    repo_id: String,
+}
+
+/// GET /api/items/{stable_id} —— 读取题目完整内容（含选项、答案、解析）。
+/// 检索接口只返回 L2 字段；本题详情供教师查看与编辑，同样强制 school_id 隔离。
+async fn get_item_detail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(stable_id): Path<String>,
+    Query(query): Query<ItemDetailQuery>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_school(&actor, &query.school_id)?;
+    let item = state
+        .store
+        .get_item(&query.school_id, &query.repo_id, &stable_id)
+        .await?
+        .ok_or(ApiError(ItemError::NotFound))?;
+    let blob = state
+        .store
+        .get_blob(&query.school_id, &item.current_blob)
+        .await?
+        .ok_or(ApiError(ItemError::NotFound))?;
+    let content: ItemContent = serde_json::from_value(blob.content)
+        .map_err(|_| ApiError(ItemError::Internal))?;
+    Ok(Json(serde_json::json!({
+        "stableId": item.stable_id,
+        "repoId": item.repo_id,
+        "schoolId": item.school_id,
+        "blobHash": item.current_blob,
+        "content": content,
+    })))
 }

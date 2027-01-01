@@ -109,6 +109,31 @@ export interface SearchHit {
   itemType: ItemType
 }
 
+export interface OptionEntry {
+  id: string
+  text: string
+}
+
+export interface ItemContent {
+  stem: string
+  options: OptionEntry[]
+  answer: string
+  analysis: string
+  knowledgePoints: string[]
+  difficulty: Difficulty
+  itemType: ItemType
+  score: number
+  source?: string | null
+}
+
+export interface ItemDetail {
+  stableId: string
+  repoId: string
+  schoolId: string
+  blobHash: string
+  content: ItemContent
+}
+
 export interface Page<T> {
   total: number
   items: T[]
@@ -300,6 +325,27 @@ export const api = {
     ) =>
       request<Page<SearchHit>>(
         `/repos/${encodeURIComponent(repoId)}/items${qs({ schoolId, ...opts })}`,
+      ),
+    // 完整题目详情（含选项/答案/解析），检索接口只返回 L2 字段。
+    detail: (stableId: string, schoolId: string, repoId: string) =>
+      request<ItemDetail>(`/items/${encodeURIComponent(stableId)}${qs({ schoolId, repoId })}`),
+    // 单题新增/编辑；省略 stableId 时由服务端生成。
+    put: (
+      repoId: string,
+      body: { schoolId: string; branch: string; stableId?: string; content: ItemContent; message?: string },
+    ) =>
+      request<{ stableId: string; repoId: string; branch: string; content: ItemContent; commitHash: string }>(
+        `/repos/${encodeURIComponent(repoId)}/items`,
+        { method: 'POST', body: JSON.stringify(body) },
+      ),
+    // 批量录题，单次 commit（上限 500）。
+    import: (
+      repoId: string,
+      body: { schoolId: string; branch: string; items: { stableId?: string; content: ItemContent }[]; message?: string },
+    ) =>
+      request<{ imported: number; stableIds: string[]; commitHash: string }>(
+        `/repos/${encodeURIComponent(repoId)}/items/import`,
+        { method: 'POST', body: JSON.stringify(body) },
       ),
   },
 
