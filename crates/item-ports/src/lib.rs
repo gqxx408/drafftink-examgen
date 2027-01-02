@@ -14,5 +14,5 @@ pub use drafftink_contracts::{ActorId, SchoolId};
 pub use traits::{
     AuditStore, CandidateSource, CapabilityAuditStore, Clock, FormulaAssetStore, GitStore,
     IdGenerator, ItemQuery, ItemStatsStore, KnowledgeTreeStore, L3Cipher, L3SecretStore, MrStore,
-    OutboxStore, PaperStore, RepoStore, ReviewStore,
+    OutboxStore, PaperStore, PaperTaskStore, RepoStore, ReviewStore,
 };

@@ -37,17 +37,34 @@ services:
     command:
       - |
         set -eu
-        # 迁移脚本非幂等；已初始化则跳过，保证 compose 重启不失败。
-        exists=$$(psql -h postgres -U ${POSTGRES_USER:-sharing} -d ${POSTGRES_DB:-sharing} \
+        # 按文件名增量执行迁移：迁移脚本本身非幂等，用 schema_migrations 记录已执行项，
+        # 保证 compose 重启不重复执行，且新增迁移（如 0012）能在已有卷上生效。
+        psql -h postgres -U ${POSTGRES_USER:-sharing} -d ${POSTGRES_DB:-sharing} \
+          -v ON_ERROR_STOP=1 -c \
+          "CREATE TABLE IF NOT EXISTS schema_migrations(filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())" >/dev/null
+        # 旧版卷已手工执行 0001–0011 但没有记录表；首次升级时补登历史，避免重复执行。
+        has_repo=$$(psql -h postgres -U ${POSTGRES_USER:-sharing} -d ${POSTGRES_DB:-sharing} \
           -tAc "SELECT to_regclass('public.repo')")
-        if [ -n "$$exists" ]; then
-          echo "schema already initialized, skipping migrations"
-          exit 0
+        recorded=$$(psql -h postgres -U ${POSTGRES_USER:-sharing} -d ${POSTGRES_DB:-sharing} \
+          -tAc "SELECT count(*) FROM schema_migrations")
+        if [ -n "$$has_repo" ] && [ "$$recorded" = "0" ]; then
+          psql -h postgres -U ${POSTGRES_USER:-sharing} -d ${POSTGRES_DB:-sharing} \
+            -v ON_ERROR_STOP=1 -c \
+            "INSERT INTO schema_migrations(filename) VALUES ('0001_init.sql'),('0003_papers.sql'),('0005_outbox.sql'),('0007_security.sql'),('0009_knowledge.sql'),('0010_rls.sql'),('0011_item_stats_write.sql') ON CONFLICT DO NOTHING" >/dev/null
         fi
         for f in $$(ls /migrations/*.sql | sort); do
-          echo "applying $$f"
+          name=$$(basename "$$f")
+          applied=$$(psql -h postgres -U ${POSTGRES_USER:-sharing} -d ${POSTGRES_DB:-sharing} \
+            -tAc "SELECT count(*) FROM schema_migrations WHERE filename='$$name'")
+          if [ "$$applied" != "0" ]; then
+            echo "skip $$name (already applied)"
+            continue
+          fi
+          echo "applying $$name"
           psql -h postgres -U ${POSTGRES_USER:-sharing} -d ${POSTGRES_DB:-sharing} \
             -v ON_ERROR_STOP=1 -f "$$f" >/dev/null
+          psql -h postgres -U ${POSTGRES_USER:-sharing} -d ${POSTGRES_DB:-sharing} \
+            -v ON_ERROR_STOP=1 -c "INSERT INTO schema_migrations(filename) VALUES ('$$name')" >/dev/null
         done
 
   # 身份服务：首次启动生成 RS256 密钥环并写入种子教师账号。

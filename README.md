@@ -42,6 +42,7 @@
 ```bash
 cp .env.example .env    # 可选：切端口 / 改种子账号 / 覆盖 L3 密钥
 ./scripts/dev-up.sh     # 首次构建会编译 Rust 与前端
+python scripts/seed-demo.py   # 可选：写入示例知识点与 6 道题目（经真实 API，哈希由服务端生成）
 # 打开 http://127.0.0.1:8088 ，用 teacher / teacher123 登录
 ```
 
@@ -198,6 +199,6 @@ docker load -i drafftink-sharing-<version>-image.tar.gz   # 导入 CI 导出的�
 
 ## 已知限制
 
-- 异步组卷任务队列是**内存实现**，多实例部署需换共享存储（DTO/API 不变）。
+- ~~异步组卷任务队列是**内存实现**~~ → 已迁移到 PostgreSQL 共享存储（`0012_paper_task.sql` + `PaperTaskStore`），多实例部署可跨实例查询与取消，§4 取消语义不变。
 - ~~3075 条公式评测数据尚未入库~~ → 已入库：`crates/item-core/tests/data/formula_eval_baseline.jsonl`（3119 条，文件名沿用历史命名）。`cargo test -p item-core --test formula_eval_baseline -- --ignored --nocapture` 可复现基线：EM 47.26% / mean ED 0.0711 / ED<0.1 75.28%（命中 `PUBLISHED_BASELINE` 容差 0.01）。
 - **Python/Rust 归一化口径差异**：脚本产出的 `*_norm` 对 `\mathrm{X}` 生成裸 `\mathbfX`（如 `\mathbfarcsinh`），Rust `norm_latex` 输出规范的 `\mathbf{X}`，全量 1792/3119 条有此差异。基线复现使用数据文件里预计算的 em/ed（提案已发布口径）；Rust 归一化与脚本的一致性尚未对齐，属已知限制。

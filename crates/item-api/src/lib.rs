@@ -72,7 +72,7 @@ pub async fn build_state(config: &Config) -> Result<AppState, Box<dyn std::error
         Arc::new(UuidIds),
         Arc::new(SystemClock),
     ));
-    let tasks = Arc::new(PaperTaskQueue::new(papers.clone()));
+    let tasks = Arc::new(PaperTaskQueue::new(papers.clone(), store.clone()));
     let events = Arc::new(EventService::new(
         store.clone(),
         Arc::new(SystemClock),
@@ -156,7 +156,7 @@ mod tests {
             Arc::new(UuidIds),
             Arc::new(SystemClock),
         ));
-        let tasks = Arc::new(PaperTaskQueue::new(papers.clone()));
+        let tasks = Arc::new(PaperTaskQueue::new(papers.clone(), store.clone()));
         let events = Arc::new(EventService::new(
             store.clone(),
             Arc::new(SystemClock),

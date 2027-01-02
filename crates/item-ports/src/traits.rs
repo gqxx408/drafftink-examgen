@@ -9,8 +9,8 @@ use chrono::{DateTime, Utc};
 use crate::{
     error::ItemError, AuditRecord, BlobRecord, CandidateItem, CapabilityAudit, CommitRecord,
     FormulaAssetRecord, ItemRecord, ItemStatEntry, ItemStatRecord, KnowledgeNode, L3SecretRecord,
-    MergeConflict, MergeRequest, ObjectHash, OutboxEvent, Page, PaperRecord, RefRecord,
-    ReflogRecord, Repo, RepoId, ReviewDecision, SchoolId, SearchFilter, SearchHit, StableId,
+    MergeConflict, MergeRequest, ObjectHash, OutboxEvent, Page, PaperRecord, PaperTask,
+    RefRecord, ReflogRecord, Repo, RepoId, ReviewDecision, SchoolId, SearchFilter, SearchHit, StableId,
     TreeRecord,
 };
 
@@ -193,6 +193,33 @@ pub trait FormulaAssetStore: Send + Sync {
         &self,
         school_id: &SchoolId,
     ) -> Result<Vec<FormulaAssetRecord>, ItemError>;
+}
+
+/// 组卷任务共享存储：多实例部署时任务状态与取消标志跨实例可见。
+#[async_trait]
+pub trait PaperTaskStore: Send + Sync {
+    async fn create_task(&self, task: &PaperTask) -> Result<(), ItemError>;
+    async fn update_task(&self, school_id: &SchoolId, task: &PaperTask)
+        -> Result<(), ItemError>;
+    async fn get_task(
+        &self,
+        school_id: &SchoolId,
+        task_id: &str,
+    ) -> Result<Option<PaperTask>, ItemError>;
+    /// 首次取消返回 true；已结束或不存在返回 false。
+    /// 原子置位 cancel_requested 并清空 plan / progress，供 worker 检查点读取。
+    async fn request_cancel(
+        &self,
+        school_id: &SchoolId,
+        task_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<bool, ItemError>;
+    /// worker 检查点：读取跨实例取消标志。
+    async fn is_cancel_requested(
+        &self,
+        school_id: &SchoolId,
+        task_id: &str,
+    ) -> Result<bool, ItemError>;
 }
 
 /// L3 字段加解密。密钥由外部注入，aad 绑定学校 / 题目 / key_id，防止密文跨上下文重放。

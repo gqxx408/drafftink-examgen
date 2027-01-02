@@ -14,7 +14,7 @@ use item_ports::{
     KnowledgeNode, KnowledgeTreeStore, L3SecretRecord, L3SecretStore, MergeConflict, MergeRequest,
     MrStatus, MrStore, ObjectHash, OutboxEvent, Page, RefRecord, ReflogRecord, Repo, RepoId,
     RepoStore, ReviewDecision, ReviewStore, SchoolId, SearchFilter, SearchHit, StableId,
-    TreeRecord,
+    PaperTask, PaperTaskStatus, TreeRecord,
 };
 use serde_json::Value;
 use sqlx::{FromRow, PgPool};
@@ -996,6 +996,157 @@ impl item_ports::PaperStore for PgStore {
         .await
         .map_err(|_| storage_error())?;
         row.map(to_paper).transpose()
+    }
+}
+
+#[derive(FromRow)]
+struct PaperTaskRow {
+    task_id: String,
+    school_id: String,
+    status: String,
+    progress: i32,
+    plan: Option<Value>,
+    error_code: Option<String>,
+    created_at: DateTime<Utc>,
+    finished_at: Option<DateTime<Utc>>,
+}
+
+fn parse_task_status(raw: &str) -> PaperTaskStatus {
+    match raw {
+        "pending" => PaperTaskStatus::Pending,
+        "running" => PaperTaskStatus::Running,
+        "completed" => PaperTaskStatus::Completed,
+        "cancelled" => PaperTaskStatus::Cancelled,
+        "failed" => PaperTaskStatus::Failed,
+        _ => PaperTaskStatus::Failed,
+    }
+}
+
+fn task_status_str(status: PaperTaskStatus) -> &'static str {
+    match status {
+        PaperTaskStatus::Pending => "pending",
+        PaperTaskStatus::Running => "running",
+        PaperTaskStatus::Completed => "completed",
+        PaperTaskStatus::Cancelled => "cancelled",
+        PaperTaskStatus::Failed => "failed",
+    }
+}
+
+fn to_paper_task(row: PaperTaskRow) -> Result<PaperTask, ItemError> {
+    let plan = row
+        .plan
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| ItemError::Internal)?;
+    Ok(PaperTask {
+        task_id: row.task_id,
+        school_id: row.school_id,
+        status: parse_task_status(&row.status),
+        progress: row.progress as u8,
+        plan,
+        error_code: row.error_code,
+        created_at: row.created_at,
+        finished_at: row.finished_at,
+    })
+}
+
+#[async_trait]
+impl item_ports::PaperTaskStore for PgStore {
+    async fn create_task(&self, task: &PaperTask) -> Result<(), ItemError> {
+        sqlx::query(
+            "INSERT INTO paper_task(task_id, school_id, status, progress, plan, error_code, created_at, finished_at) \
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (task_id) DO NOTHING",
+        )
+        .bind(&task.task_id)
+        .bind(&task.school_id)
+        .bind(task_status_str(task.status))
+        .bind(task.progress as i32)
+        .bind(task.plan.as_ref().map(serde_json::to_value).transpose().map_err(|_| ItemError::Internal)?)
+        .bind(&task.error_code)
+        .bind(task.created_at)
+        .bind(task.finished_at)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| storage_error())?;
+        Ok(())
+    }
+
+    async fn update_task(
+        &self,
+        school_id: &SchoolId,
+        task: &PaperTask,
+    ) -> Result<(), ItemError> {
+        // 终态不可被 worker 回写覆盖：§4 取消优先于求解结果。
+        sqlx::query(
+            "UPDATE paper_task SET status=$3, progress=$4, plan=$5, error_code=$6, finished_at=$7 \
+             WHERE task_id=$1 AND school_id=$2 AND status IN ('pending','running')",
+        )
+        .bind(&task.task_id)
+        .bind(school_id)
+        .bind(task_status_str(task.status))
+        .bind(task.progress as i32)
+        .bind(task.plan.as_ref().map(serde_json::to_value).transpose().map_err(|_| ItemError::Internal)?)
+        .bind(&task.error_code)
+        .bind(task.finished_at)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| storage_error())?;
+        Ok(())
+    }
+
+    async fn get_task(
+        &self,
+        school_id: &SchoolId,
+        task_id: &str,
+    ) -> Result<Option<PaperTask>, ItemError> {
+        let row: Option<PaperTaskRow> = sqlx::query_as(
+            "SELECT task_id, school_id, status, progress, plan, error_code, created_at, finished_at \
+             FROM paper_task WHERE school_id=$1 AND task_id=$2",
+        )
+        .bind(school_id)
+        .bind(task_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| storage_error())?;
+        row.map(to_paper_task).transpose()
+    }
+
+    async fn request_cancel(
+        &self,
+        school_id: &SchoolId,
+        task_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<bool, ItemError> {
+        // 单条 UPDATE 原子完成：只有 pending/running 才能转为 cancelled，
+        // 首次取消才返回 true；清空 plan 与 progress 落实 §4 语义。
+        let rows = sqlx::query(
+            "UPDATE paper_task SET status='cancelled', progress=0, plan=NULL, \
+             cancel_requested=true, finished_at=$3 \
+             WHERE school_id=$1 AND task_id=$2 AND status IN ('pending','running')",
+        )
+        .bind(school_id)
+        .bind(task_id)
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| storage_error())?;
+        Ok(rows.rows_affected() > 0)
+    }
+
+    async fn is_cancel_requested(
+        &self,
+        school_id: &SchoolId,
+        task_id: &str,
+    ) -> Result<bool, ItemError> {
+        let row: Option<(bool,)> = sqlx::query_as(
+            "SELECT cancel_requested FROM paper_task WHERE school_id=$1 AND task_id=$2",
+        )
+        .bind(school_id)
+        .bind(task_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| storage_error())?;
+        Ok(row.is_some_and(|(flag,)| flag))
     }
 }
 

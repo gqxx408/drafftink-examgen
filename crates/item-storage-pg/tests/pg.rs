@@ -492,3 +492,52 @@ async fn item_stats_upsert_is_idempotent_by_event_id_and_scoped() {
         Err(item_ports::ItemError::InvalidArgument)
     );
 }
+
+#[tokio::test]
+async fn paper_task_shared_store_cancel_semantics() {
+    use item_ports::{PaperTask, PaperTaskStatus, PaperTaskStore};
+
+    let Some(url) = db_url() else { return };
+    let pool = PgPool::connect(&url).await.unwrap();
+    let store = PgStore::new(pool);
+    let school = unique("school-task");
+    let other = unique("school-other");
+    let task_id = unique("task");
+
+    let task = PaperTask {
+        task_id: task_id.clone(),
+        school_id: school.clone(),
+        status: PaperTaskStatus::Running,
+        progress: 10,
+        plan: None,
+        error_code: None,
+        created_at: now(),
+        finished_at: None,
+    };
+    store.create_task(&task).await.unwrap();
+    assert_eq!(
+        store.get_task(&school, &task_id).await.unwrap().unwrap().status,
+        PaperTaskStatus::Running
+    );
+    assert_eq!(store.get_task(&other, &task_id).await.unwrap(), None);
+
+    // 首次取消置位共享标志并清空进度；重复取消幂等。
+    assert!(store.request_cancel(&school, &task_id, now()).await.unwrap());
+    assert!(!store.request_cancel(&school, &task_id, now()).await.unwrap());
+    assert!(store.is_cancel_requested(&school, &task_id).await.unwrap());
+
+    let cancelled = store.get_task(&school, &task_id).await.unwrap().unwrap();
+    assert_eq!(cancelled.status, PaperTaskStatus::Cancelled);
+    assert_eq!(cancelled.progress, 0);
+    assert!(cancelled.plan.is_none());
+
+    // 终态不可被 worker 回写覆盖。
+    let mut stale = cancelled.clone();
+    stale.status = PaperTaskStatus::Completed;
+    stale.progress = 100;
+    store.update_task(&school, &stale).await.unwrap();
+    assert_eq!(
+        store.get_task(&school, &task_id).await.unwrap().unwrap().status,
+        PaperTaskStatus::Cancelled
+    );
+}

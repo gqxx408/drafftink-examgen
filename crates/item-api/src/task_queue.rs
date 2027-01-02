@@ -1,19 +1,20 @@
-//! 异步组卷任务队列（内存实现）。
-//! §4 取消语义：取消立即置位原子标志，worker 在下一检查点终止并清空 plan；
+//! 异步组卷任务队列（PostgreSQL 共享存储，多实例安全）。
+//! §4 取消语义：取消在共享存储原子置位 cancel_requested 并清空 plan / progress；
+//! worker 在每个检查点读取本地标志或共享标志后立即终止。
 //! 任务 ID 由 IdGenerator 分配，状态按 school_id 隔离。
-//! 生产环境多实例部署时需把本队列替换为共享存储实现，DTO 与 API 不变。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use drafftink_contracts::Actor;
 use item_core::PaperService;
 use item_ports::{
-    Blueprint, Clock, IdGenerator, ItemError, PaperPlan, PaperTask, PaperTaskStatus, SchoolId,
-    StableId,
+    Blueprint, Clock, IdGenerator, ItemError, PaperPlan, PaperTask, PaperTaskStatus,
+    PaperTaskStore, SchoolId, StableId,
 };
 use item_storage_pg::{PgStore, UuidIds};
 
@@ -38,7 +39,7 @@ impl<C, P, I, CLK> GeneratePort for PaperService<C, P, I, CLK>
 where
     C: item_ports::CandidateSource + 'static,
     P: item_ports::PaperStore + 'static,
-    I: item_ports::IdGenerator + 'static,
+    I: IdGenerator + 'static,
     CLK: Clock + 'static,
 {
     async fn generate(
@@ -56,7 +57,8 @@ pub struct PaperTaskQueue<G>
 where
     G: GeneratePort,
 {
-    tasks: Arc<Mutex<HashMap<String, PaperTask>>>,
+    store: Arc<dyn PaperTaskStore>,
+    /// 本实例的即时取消标志；跨实例取消由后台 poller 从共享存储同步到这里。
     cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     generator: Arc<G>,
     ids: Arc<UuidIds>,
@@ -67,9 +69,9 @@ impl<G> PaperTaskQueue<G>
 where
     G: GeneratePort,
 {
-    pub fn new(generator: Arc<G>) -> Self {
+    pub fn new(generator: Arc<G>, store: Arc<dyn PaperTaskStore>) -> Self {
         Self {
-            tasks: Arc::new(Mutex::new(HashMap::new())),
+            store,
             cancels: Arc::new(Mutex::new(HashMap::new())),
             generator,
             ids: Arc::new(UuidIds),
@@ -77,22 +79,12 @@ where
         }
     }
 
-    fn mutate<F: FnOnce(&mut PaperTask)>(
-        tasks: &Mutex<HashMap<String, PaperTask>>,
-        id: &str,
-        f: F,
-    ) {
-        if let Some(task) = tasks.lock().unwrap().get_mut(id) {
-            f(task);
-        }
-    }
-
     fn now(&self) -> DateTime<Utc> {
         self.clock.now()
     }
 
-    /// 提交后立即返回 Pending 任务；实际求解在后台 tokio 任务中进行。
-    pub fn submit(
+    /// 提交后立即写入共享存储并返回 Pending 任务；求解在后台 tokio 任务中进行。
+    pub async fn submit(
         &self,
         actor: &Actor,
         blueprint: &Blueprint,
@@ -114,10 +106,7 @@ where
             created_at: self.now(),
             finished_at: None,
         };
-        self.tasks
-            .lock()
-            .unwrap()
-            .insert(task_id.clone(), task.clone());
+        self.store.create_task(&task).await?;
 
         let flag = Arc::new(AtomicBool::new(false));
         self.cancels
@@ -125,92 +114,109 @@ where
             .unwrap()
             .insert(task_id.clone(), flag.clone());
 
-        let tasks = self.tasks.clone();
+        let store = self.store.clone();
         let cancels = self.cancels.clone();
         let generator = self.generator.clone();
         let actor = actor.clone();
         let blueprint = blueprint.clone();
+        let clock = self.clock.clone();
         let running_id = task_id.clone();
         let worker_flag = flag.clone();
-        let clock = self.clock.clone();
+        let created_at = task.created_at;
 
         tokio::spawn(async move {
-            Self::mutate(&tasks, &running_id, |task| {
-                task.status = PaperTaskStatus::Running;
-                task.progress = 10;
+            // 后台 poller：其他实例发起取消时，从共享存储同步到本地标志。
+            let poller_store = store.clone();
+            let poller_school = blueprint.school_id.clone();
+            let poller_id = running_id.clone();
+            let poller_flag = worker_flag.clone();
+            let poller = tokio::spawn(async move {
+                loop {
+                    if poller_flag.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if poller_store
+                        .is_cancel_requested(&poller_school, &poller_id)
+                        .await
+                        .unwrap_or(false)
+                    {
+                        poller_flag.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
             });
+
+            let mut current = PaperTask {
+                task_id: running_id.clone(),
+                school_id: blueprint.school_id.clone(),
+                status: PaperTaskStatus::Running,
+                progress: 10,
+                plan: None,
+                error_code: None,
+                created_at,
+                finished_at: None,
+            };
+            let _ = store.update_task(&blueprint.school_id, &current).await;
+
             let cancelled = {
-                let worker_flag = worker_flag.clone();
-                move || worker_flag.load(Ordering::Relaxed)
+                let flag = worker_flag.clone();
+                move || flag.load(Ordering::Relaxed)
             };
             let result = generator
                 .generate(&actor, &blueprint, &locked, &cancelled)
                 .await;
 
-            // 取消句柄一律清理，避免任务结束后残留中间状态。
+            poller.abort();
             cancels.lock().unwrap().remove(&running_id);
             let finished_at = clock.now();
-            Self::mutate(&tasks, &running_id, |task| {
-                if flag.load(Ordering::Relaxed) || matches!(result, Err(ItemError::Cancelled)) {
-                    task.status = PaperTaskStatus::Cancelled;
-                    task.progress = 0;
-                    task.plan = None;
-                } else {
-                    match result {
-                        Ok(plan) => {
-                            task.status = PaperTaskStatus::Completed;
-                            task.progress = 100;
-                            task.plan = Some(plan);
-                        }
-                        Err(err) => {
-                            task.status = PaperTaskStatus::Failed;
-                            task.error_code = Some(err.code().to_owned());
-                        }
+
+            if worker_flag.load(Ordering::Relaxed) || matches!(result, Err(ItemError::Cancelled)) {
+                // 取消优先：清空 plan / progress（§4）。
+                let _ = store
+                    .request_cancel(&blueprint.school_id, &running_id, finished_at)
+                    .await;
+            } else {
+                match result {
+                    Ok(plan) => {
+                        current.status = PaperTaskStatus::Completed;
+                        current.progress = 100;
+                        current.plan = Some(plan);
+                    }
+                    Err(err) => {
+                        current.status = PaperTaskStatus::Failed;
+                        current.error_code = Some(err.code().to_owned());
                     }
                 }
-                task.finished_at = Some(finished_at);
-            });
+                current.finished_at = Some(finished_at);
+                // update_task 仅覆盖 pending/running，保证取消结果不被回写。
+                let _ = store.update_task(&blueprint.school_id, &current).await;
+            }
         });
 
         Ok(task)
     }
 
-    pub fn get(&self, school_id: &SchoolId, task_id: &str) -> Result<Option<PaperTask>, ItemError> {
-        let tasks = self.tasks.lock().unwrap();
-        let Some(task) = tasks.get(task_id) else {
-            return Ok(None);
-        };
-        if task.school_id != *school_id {
-            return Err(ItemError::ScopeDenied);
-        }
-        Ok(Some(task.clone()))
+    pub async fn get(
+        &self,
+        school_id: &SchoolId,
+        task_id: &str,
+    ) -> Result<Option<PaperTask>, ItemError> {
+        self.store.get_task(school_id, task_id).await
     }
 
     /// 首次取消返回 true；已结束或不存在任务返回 false。
-    pub fn cancel(&self, school_id: &SchoolId, task_id: &str) -> Result<bool, ItemError> {
-        let mut tasks = self.tasks.lock().unwrap();
-        let Some(task) = tasks.get_mut(task_id) else {
-            return Ok(false);
-        };
-        if task.school_id != *school_id {
-            return Err(ItemError::ScopeDenied);
+    pub async fn cancel(&self, school_id: &SchoolId, task_id: &str) -> Result<bool, ItemError> {
+        let first = self
+            .store
+            .request_cancel(school_id, task_id, self.now())
+            .await?;
+        if first {
+            if let Some(flag) = self.cancels.lock().unwrap().get(task_id) {
+                flag.store(true, Ordering::Relaxed);
+            }
         }
-        if !matches!(
-            task.status,
-            PaperTaskStatus::Pending | PaperTaskStatus::Running
-        ) {
-            return Ok(false);
-        }
-        task.status = PaperTaskStatus::Cancelled;
-        task.progress = 0;
-        task.plan = None;
-        task.finished_at = Some(self.now());
-        drop(tasks);
-
-        if let Some(flag) = self.cancels.lock().unwrap().get(task_id) {
-            flag.store(true, Ordering::Relaxed);
-        }
-        Ok(true)
+        Ok(first)
     }
 }
 
@@ -219,6 +225,86 @@ mod tests {
     use super::*;
     use item_ports::{CoverageReport, ItemType};
     use std::time::Duration;
+
+    /// 内存共享存储实现，用于测试队列语义（生产用 PgStore）。
+    #[derive(Default)]
+    struct MemoryTaskStore {
+        tasks: Mutex<HashMap<(String, String), (PaperTask, bool)>>,
+    }
+
+    #[async_trait]
+    impl PaperTaskStore for MemoryTaskStore {
+        async fn create_task(&self, task: &PaperTask) -> Result<(), ItemError> {
+            self.tasks.lock().unwrap().insert(
+                (task.school_id.clone(), task.task_id.clone()),
+                (task.clone(), false),
+            );
+            Ok(())
+        }
+        async fn update_task(
+            &self,
+            school_id: &SchoolId,
+            task: &PaperTask,
+        ) -> Result<(), ItemError> {
+            let mut guard = self.tasks.lock().unwrap();
+            if let Some((stored, cancelled)) =
+                guard.get_mut(&(school_id.clone(), task.task_id.clone()))
+            {
+                if !matches!(
+                    stored.status,
+                    PaperTaskStatus::Pending | PaperTaskStatus::Running
+                ) || *cancelled
+                {
+                    return Ok(());
+                }
+                *stored = task.clone();
+            }
+            Ok(())
+        }
+        async fn get_task(
+            &self,
+            school_id: &SchoolId,
+            task_id: &str,
+        ) -> Result<Option<PaperTask>, ItemError> {
+            Ok(self
+                .tasks
+                .lock()
+                .unwrap()
+                .get(&(school_id.clone(), task_id.to_owned()))
+                .map(|(t, _)| t.clone()))
+        }
+        async fn request_cancel(
+            &self,
+            school_id: &SchoolId,
+            task_id: &str,
+            now: DateTime<Utc>,
+        ) -> Result<bool, ItemError> {
+            let mut guard = self.tasks.lock().unwrap();
+            if let Some((task, flag)) = guard.get_mut(&(school_id.clone(), task_id.to_owned())) {
+                if matches!(task.status, PaperTaskStatus::Pending | PaperTaskStatus::Running) {
+                    task.status = PaperTaskStatus::Cancelled;
+                    task.progress = 0;
+                    task.plan = None;
+                    task.finished_at = Some(now);
+                    *flag = true;
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        async fn is_cancel_requested(
+            &self,
+            school_id: &SchoolId,
+            task_id: &str,
+        ) -> Result<bool, ItemError> {
+            Ok(self
+                .tasks
+                .lock()
+                .unwrap()
+                .get(&(school_id.clone(), task_id.to_owned()))
+                .is_some_and(|(_, f)| *f))
+        }
+    }
 
     struct MockGenerator {
         steps: usize,
@@ -283,9 +369,13 @@ mod tests {
 
     #[tokio::test]
     async fn task_completes_and_is_tenant_isolated() {
-        let queue = PaperTaskQueue::new(Arc::new(MockGenerator { steps: 2 }));
+        let queue = PaperTaskQueue::new(
+            Arc::new(MockGenerator { steps: 2 }),
+            Arc::new(MemoryTaskStore::default()),
+        );
         let submitted = queue
             .submit(&actor("school-1"), &blueprint(), Vec::new())
+            .await
             .unwrap();
         assert_eq!(submitted.status, PaperTaskStatus::Pending);
 
@@ -294,6 +384,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
             final_task = queue
                 .get(&"school-1".to_owned(), &submitted.task_id)
+                .await
                 .unwrap()
                 .unwrap();
             if final_task.status == PaperTaskStatus::Completed {
@@ -305,30 +396,40 @@ mod tests {
         assert!(final_task.plan.is_some());
         assert!(final_task.finished_at.is_some());
 
+        // 存储层按 school_id 过滤：跨校查询不可见（不泄露任务是否存在）。
         assert_eq!(
-            queue.get(&"school-2".to_owned(), &submitted.task_id),
-            Err(ItemError::ScopeDenied)
+            queue.get(&"school-2".to_owned(), &submitted.task_id).await.unwrap(),
+            None
         );
-        assert_eq!(queue.get(&"school-1".to_owned(), "missing").unwrap(), None);
+        assert_eq!(
+            queue.get(&"school-1".to_owned(), "missing").await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
     async fn cancellation_clears_intermediate_state() {
-        let queue = PaperTaskQueue::new(Arc::new(MockGenerator { steps: 100 }));
+        let queue = PaperTaskQueue::new(
+            Arc::new(MockGenerator { steps: 100 }),
+            Arc::new(MemoryTaskStore::default()),
+        );
         let submitted = queue
             .submit(&actor("school-1"), &blueprint(), Vec::new())
+            .await
             .unwrap();
         assert!(queue
             .cancel(&"school-1".to_owned(), &submitted.task_id)
+            .await
             .unwrap());
         assert!(!queue
             .cancel(&"school-1".to_owned(), &submitted.task_id)
+            .await
             .unwrap());
 
-        // worker 终止后仍保持 Cancelled，且不残留 plan。
-        tokio::time::sleep(Duration::from_millis(30)).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
         let task = queue
             .get(&"school-1".to_owned(), &submitted.task_id)
+            .await
             .unwrap()
             .unwrap();
         assert_eq!(task.status, PaperTaskStatus::Cancelled);
@@ -339,5 +440,33 @@ mod tests {
             .unwrap()
             .get(&submitted.task_id)
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn cross_instance_cancel_visible_via_shared_store() {
+        let store = Arc::new(MemoryTaskStore::default());
+        let instance_a = PaperTaskQueue::new(Arc::new(MockGenerator { steps: 100 }), store.clone());
+        let instance_b = PaperTaskQueue::new(Arc::new(MockGenerator { steps: 2 }), store);
+        let submitted = instance_a
+            .submit(&actor("school-1"), &blueprint(), Vec::new())
+            .await
+            .unwrap();
+        assert!(instance_b
+            .get(&"school-1".to_owned(), &submitted.task_id)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(instance_b
+            .cancel(&"school-1".to_owned(), &submitted.task_id)
+            .await
+            .unwrap());
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let task = instance_a
+            .get(&"school-1".to_owned(), &submitted.task_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(task.status, PaperTaskStatus::Cancelled);
+        assert!(task.plan.is_none());
     }
 }

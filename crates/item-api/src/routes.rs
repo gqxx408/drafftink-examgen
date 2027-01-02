@@ -628,7 +628,10 @@ async fn generate_paper(
     let actor = authenticate(&state, &headers).await?;
     require_school(&actor, &body.blueprint.school_id)?;
     // 提交后立即返回任务 ID；客户端按 §4 语义轮询并可取消。
-    let task = state.tasks.submit(&actor, &body.blueprint, body.locked)?;
+    let task = state
+        .tasks
+        .submit(&actor, &body.blueprint, body.locked)
+        .await?;
     Ok(Json(task))
 }
 
@@ -642,7 +645,8 @@ async fn get_paper_task(
     require_school(&actor, &query.school_id)?;
     state
         .tasks
-        .get(&query.school_id, &task_id)?
+        .get(&query.school_id, &task_id)
+        .await?
         .ok_or(ApiError(ItemError::NotFound))
         .map(Json)
 }
@@ -655,7 +659,7 @@ async fn cancel_paper_task(
 ) -> ApiResult<Json<serde_json::Value>> {
     let actor = authenticate(&state, &headers).await?;
     require_school(&actor, &body.school_id)?;
-    let first_cancel = state.tasks.cancel(&body.school_id, &task_id)?;
+    let first_cancel = state.tasks.cancel(&body.school_id, &task_id).await?;
     Ok(Json(serde_json::json!({
         "taskId": task_id,
         "firstCancel": first_cancel,

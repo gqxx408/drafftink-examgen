@@ -38,10 +38,17 @@ const groups: { title: string; items: { key: Page; icon: string; label: string }
 
 const TOKEN_EXPIRED = '会话已过期，请重新登录'
 
+const PAGES: Page[] = ['workbench', 'bank', 'papers', 'formula', 'stats', 'review']
+
+function pageFromHash(): Page {
+  const key = window.location.hash.replace(/^#\/?/, '') as Page
+  return PAGES.includes(key) ? key : 'workbench'
+}
+
 const token = ref(getToken())
 const actor = ref<Actor | null>(getActor())
 const schoolId = ref(localStorage.getItem('drafftink-sharing-school') ?? 'school-1')
-const page = ref<Page>('workbench')
+const page = ref<Page>(pageFromHash())
 const query = ref('')
 const desktop = computed(() => '__TAURI_INTERNALS__' in window)
 const serverUrl = ref('')
@@ -94,6 +101,8 @@ onMounted(async () => {
     try { serverUrl.value = await getServerBase() } catch (e) { serverHint.value = (e as Error).message }
   }
   window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+  window.addEventListener('hashchange', () => { page.value = pageFromHash() })
+  if (!window.location.hash) window.history.replaceState(null, '', `#/${page.value}`)
   ticker = window.setInterval(() => {
     now.value = Date.now()
     if (loggedIn.value && expiresAt.value && now.value >= expiresAt.value) onUnauthorized()
@@ -159,7 +168,11 @@ async function saveServer() {
   try { await setServerUrl(serverUrl.value); serverHint.value = '已保存，重启应用后生效' }
   catch (e) { serverHint.value = (e as Error).message }
 }
-function goto(key: Page) { page.value = key; query.value = '' }
+function goto(key: Page) {
+  page.value = key
+  query.value = ''
+  window.location.hash = `#/${key}`
+}
 
 const roleLabel: Record<string, string> = {
   teacher: '教师', class_teacher: '班主任', dean: '教务', school_admin: '校管',
