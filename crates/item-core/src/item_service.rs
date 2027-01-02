@@ -12,7 +12,7 @@ use item_domain::{
 use item_ports::{
     BlobKind, BlobRecord, Clock, CommitRecord, GitStore, IdGenerator, ItemContent, ItemError,
     ItemRecord, MergeConflict, MergeRequest, MrId, MrStatus, MrStore, ObjectHash, RefRecord,
-    ReflogRecord, RepoId, RepoStore, SchoolId, StableId, TreeRecord,
+    ReflogRecord, Repo, RepoId, RepoStore, SchoolId, StableId, TreeRecord,
 };
 
 /// 一次合并计算的中间结果。冲突题保留 per-item outcome，供人工决议后重写 blob。
@@ -53,6 +53,36 @@ where
             clock,
             ids,
         }
+    }
+
+    /// 创建题库并初始化默认分支（空 tree 的根 commit + ref）。
+    /// 保证新建库后可直接录题，无需先手工建分支。
+    pub async fn create_repo(&self, actor: &Actor, repo: &Repo) -> Result<(), ItemError> {
+        Self::ensure_write(actor, &repo.school_id)?;
+        if repo.repo_id.trim().is_empty() || repo.default_branch.trim().is_empty() {
+            return Err(ItemError::InvalidArgument);
+        }
+        self.repos.create_repo(repo).await?;
+        if self
+            .git
+            .get_ref(&repo.school_id, &repo.repo_id, &repo.default_branch)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+        self.write_commit(
+            &repo.school_id,
+            &repo.repo_id,
+            &repo.default_branch,
+            Vec::new(),
+            BTreeMap::new(),
+            actor,
+            "初始化题库",
+            None,
+        )
+        .await?;
+        Ok(())
     }
 
     /// 生成新的题目 stable_id；由注入的 IdGenerator 提供，调用方不碰具体 ID 实现。

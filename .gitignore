@@ -2,8 +2,9 @@
 /target/
 **/*.rs.bk
 
-# 容器构建暂存的契约依赖（由 scripts/build-image.sh 生成）
+# 容器构建暂存的 path 依赖（由 scripts/build-image.sh 生成）
 /.ci-contracts/
+/.ci-id/
 
 # 本地数据库
 **/*.sqlite3

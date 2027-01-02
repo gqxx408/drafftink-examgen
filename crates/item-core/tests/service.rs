@@ -775,3 +775,46 @@ async fn item_ingest_roundtrip_single_and_batch() {
     assert_eq!(stem_of(&store, &batch, &a).await, "第一题");
     assert_eq!(stem_of(&store, &batch, &b).await, "第二题");
 }
+
+#[tokio::test]
+async fn create_repo_initializes_default_branch_for_immediate_ingest() {
+    use item_ports::{GitStore, Repo};
+
+    let store = Arc::new(MemoryStore::default());
+    let service = ItemService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(FixedClock),
+        Arc::new(CountingIds(AtomicU64::new(0))),
+    );
+    service
+        .create_repo(
+            &actor(),
+            &Repo {
+                repo_id: "fresh-bank".to_owned(),
+                school_id: "school-1".to_owned(),
+                name: "新库".to_owned(),
+                default_branch: "main".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .get_ref(&"school-1".to_owned(), &"fresh-bank".to_owned(), "main")
+        .await
+        .unwrap()
+        .is_some());
+    let commit = service
+        .commit(
+            &actor(),
+            &"school-1".to_owned(),
+            &"fresh-bank".to_owned(),
+            "main",
+            "直接录题",
+            &[("i1".to_owned(), Some(content("新库第一题")))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(stem_of(&store, &commit, "i1").await, "新库第一题");
+}

@@ -33,7 +33,27 @@
 
 `default-members = ["crates/item-api"]`。
 
-## 启动
+## 一键环境
+
+仓库根提供 `compose.yaml`：PostgreSQL 16 + 按序迁移 + `drafftink-id` + `item-api` + Web 控制台（nginx 统一入口，`/api/id/*` 与 `/.well-known/*` 反代到 id，其余 `/api/*` 反代到 item-api）。依赖兄弟仓库 `../drafftink-id` 与 `../drafftink-contracts`。
+
+**以 podman 为主**：podman 的 compose 兼容层不支持 BuildKit `additional_contexts`，所以 `scripts/dev-up.sh` 先用 `podman build --build-context` 原生构建三个镜像，再 `podman compose up -d`；无需给兄弟仓库加 Dockerfile。
+
+```bash
+cp .env.example .env    # 可选：切端口 / 改种子账号 / 覆盖 L3 密钥
+./scripts/dev-up.sh     # 首次构建会编译 Rust 与前端
+# 打开 http://127.0.0.1:8088 ，用 teacher / teacher123 登录
+```
+
+停止：`podman compose down`。Docker Compose 用户也可直接 `docker compose up -d --build`（支持 `additional_contexts`）。
+
+- 预置种子教师：`ID_SEED_USERNAME=teacher`、`ID_SEED_PASSWORD=teacher123`、`ID_SEED_SCHOOL_ID=school-1`（仅开发默认值，生产必须改）。
+- 默认 L3 密钥仅限本地开发；生产必须在 `.env` 设置 32 字节 base64 的 `SHARING_L3_KEY_B64`。
+- 数据持久化在 `pgdata`（题库）与 `id-data`（身份密钥环与 SQLite）两个卷；清卷会重置全部数据与历史 token。
+
+## 登录
+
+控制台使用真实账号密码登录：前端调用 `POST /api/id/token`（`{username,password,audience:"sharing"}`）换取短 token，再 `GET /api/id/userinfo` 显示身份与数据域（schoolId 自动取自 token scope）。会话过期会倒计时并在 401 时自动登出回到登录页；保留「粘贴 token」作为调试/卡券兜底。
 
 ```bash
 export SHARING_DATABASE_URL='postgres://.../sharing'

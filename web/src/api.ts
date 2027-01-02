@@ -1,12 +1,28 @@
 /**
  * sharing 服务端 API 客户端。
  *
- * 鉴权：token 由 drafftink-id 签发（aud=sharing），粘贴后存 localStorage；
- * 401 统一抛 ApiError。稳定错误码沿用后端 E_ITEM_* / E_CONTRACT_*。
+ * 鉴权：浏览器登录调用 drafftink-id 的 `/api/id/token`（username/password + aud=sharing）
+ * 换取短 token；也保留粘贴既有 token 的兜底。401 统一清会话并广播 unauthorized 事件。
+ * 稳定错误码沿用后端 E_ITEM_* / E_CONTRACT_*。
  * 类型严格对齐 item-ports DTO（serde camelCase；枚举 snake_case）。
  */
 
 export const TOKEN_KEY = 'drafftink-sharing-token'
+export const TOKEN_EXP_KEY = 'drafftink-sharing-token-exp'
+export const ACTOR_KEY = 'drafftink-sharing-actor'
+
+export interface ActorScope {
+  schoolId: string
+  classIds?: string[]
+  subjectIds?: string[]
+  studentId?: string | null
+}
+
+export interface Actor {
+  id: string
+  role: string
+  scope: ActorScope
+}
 
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) ?? ''
@@ -14,9 +30,39 @@ export function getToken(): string {
 export function setToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token)
 }
+/** 记录 token 过期时间（epoch 毫秒）；expiresInSeconds 缺省视为会话级。 */
+export function setTokenExpiry(expiresInSeconds?: number): void {
+  if (expiresInSeconds && expiresInSeconds > 0) {
+    localStorage.setItem(TOKEN_EXP_KEY, String(Date.now() + expiresInSeconds * 1000))
+  } else {
+    localStorage.removeItem(TOKEN_EXP_KEY)
+  }
+}
+export function getTokenExpiry(): number | null {
+  const raw = localStorage.getItem(TOKEN_EXP_KEY)
+  const n = raw ? Number(raw) : NaN
+  return Number.isFinite(n) ? n : null
+}
+export function getActor(): Actor | null {
+  try {
+    const raw = localStorage.getItem(ACTOR_KEY)
+    return raw ? (JSON.parse(raw) as Actor) : null
+  } catch {
+    return null
+  }
+}
+export function setActor(actor: Actor | null): void {
+  if (actor) localStorage.setItem(ACTOR_KEY, JSON.stringify(actor))
+  else localStorage.removeItem(ACTOR_KEY)
+}
 export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(TOKEN_EXP_KEY)
+  localStorage.removeItem(ACTOR_KEY)
 }
+
+/** 401 时广播，App 监听后回到登录页（避免循环依赖）。 */
+export const UNAUTHORIZED_EVENT = 'sharing:unauthorized'
 
 export class ApiError extends Error {
   constructor(
@@ -72,6 +118,11 @@ async function request<T>(path: string, init?: RequestInit, raw = false): Promis
       message = body?.error?.message ?? message
     } catch {
       // 非 JSON 错误体，保留默认消息
+    }
+    // token 过期/无效：清会话并通知界面回登录页（登录接口本身的 401 不触发）。
+    if (response.status === 401 && !path.startsWith('/id/token')) {
+      clearToken()
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
     }
     throw new ApiError(code, message, response.status)
   }
@@ -322,6 +373,16 @@ export const api = {
   // 服务端把 /health 注册在根路径（网关也由此提供），不在 /api 前缀下。
   health: () =>
     request<{ status: string; service: string; schemaVersion: number }>('/health', undefined, true),
+
+  // 身份：drafftink-id 的 token 签发与 userinfo（网关已合并 /api/id/* 路由）。
+  auth: {
+    login: (username: string, password: string, audience = 'sharing') =>
+      request<{ accessToken: string; tokenType: string; expiresIn: number }>('/id/token', {
+        method: 'POST',
+        body: JSON.stringify({ username, password, audience }),
+      }),
+    userinfo: () => request<Actor>('/id/userinfo'),
+  },
 
   candidates: (repoId: string, schoolId: string, refName = 'main') =>
     request<{

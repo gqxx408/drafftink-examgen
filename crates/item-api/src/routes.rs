@@ -337,7 +337,7 @@ async fn create_repo(
         name: body.name,
         default_branch: body.default_branch,
     };
-    state.store.create_repo(&repo).await?;
+    state.items.create_repo(&actor, &repo).await?;
     Ok(Json(repo))
 }
 

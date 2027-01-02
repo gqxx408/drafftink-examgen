@@ -209,6 +209,15 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: 拉取身份客户端到构建上下文
+        uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-id
+          ref: main
+          path: .ci-id
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: 计算版本号
         shell: bash
         run: |

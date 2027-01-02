@@ -1,10 +1,10 @@
 name: Setup path dependencies
-description: 拉取 drafftink-contracts 并放到 ../drafftink-contracts，供 Cargo.toml 的 path 依赖解析
+description: 拉取 drafftink-contracts 与 drafftink-id 并放到 ../ 供 Cargo.toml 的 path 依赖解析
 
 runs:
   using: composite
   steps:
-    # 直接 checkout 到 ../drafftink-contracts 会被 actions/checkout 限制在工作区内，
+    # 直接 checkout 到 ../drafftink-* 会被 actions/checkout 限制在工作区内，
     # 因此先落到工作区 .deps/，再建软链（Unix）/目录联接（Windows）到父目录。
     - name: 拉取契约 crate（path 依赖）
       uses: actions/checkout@v4
@@ -15,21 +15,34 @@ runs:
         fetch-depth: 1
         persist-credentials: false
 
+    # item-api 依赖 ../drafftink-id/client（统一验签客户端）。
+    - name: 拉取身份客户端（path 依赖）
+      uses: actions/checkout@v4
+      with:
+        repository: gqxx408/drafftink-id
+        ref: main
+        path: .deps/drafftink-id
+        fetch-depth: 1
+        persist-credentials: false
+
     - name: 建立 path 依赖软链（Unix）
       if: runner.os != 'Windows'
       shell: bash
       run: |
         set -euo pipefail
         ln -sfn "$GITHUB_WORKSPACE/.deps/drafftink-contracts" "$GITHUB_WORKSPACE/../drafftink-contracts"
-        ls -ld "$GITHUB_WORKSPACE/../drafftink-contracts"
+        ln -sfn "$GITHUB_WORKSPACE/.deps/drafftink-id" "$GITHUB_WORKSPACE/../drafftink-id"
+        ls -ld "$GITHUB_WORKSPACE/../drafftink-contracts" "$GITHUB_WORKSPACE/../drafftink-id"
 
     - name: 建立 path 依赖目录联接（Windows）
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
         $parent = Split-Path -Parent $env:GITHUB_WORKSPACE
-        $link = Join-Path $parent 'drafftink-contracts'
-        $target = Join-Path $env:GITHUB_WORKSPACE '.deps\drafftink-contracts'
-        if (Test-Path $link) { Remove-Item $link -Force -Recurse }
-        New-Item -ItemType Junction -Path $link -Target $target | Out-Null
-        Get-Item $link | Select-Object FullName, LinkType, Target
+        foreach ($name in @('drafftink-contracts', 'drafftink-id')) {
+          $link = Join-Path $parent $name
+          $target = Join-Path $env:GITHUB_WORKSPACE ".deps\$name"
+          if (Test-Path $link) { Remove-Item $link -Force -Recurse }
+          New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+          Get-Item $link | Select-Object FullName, LinkType, Target
+        }
