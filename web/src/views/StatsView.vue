@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { api, type ItemStatRecord, type KnowledgeNode, type Repo, type SearchHit } from '../api'
+import { api, getToken, type ItemStatRecord, type KnowledgeNode, type Repo, type SearchHit } from '../api'
 
 const props = defineProps<{ schoolId: string }>()
 
@@ -50,21 +50,47 @@ async function inspect() {
   } catch (e) { error.value = (e as Error).message }
 }
 
-// 真实统计：按知识点路径统计检索结果里的题目数（覆盖度），非模拟 CTT。
-const coverage = computed(() => {
-  const counts = new Map<string, number>()
-  for (const h of hits.value) for (const k of h.knowledgePoints) counts.set(k, (counts.get(k) ?? 0) + 1)
-  return nodes.value.map(n => ({ node: n, count: counts.get(n.path) ?? 0 }))
+// 知识点达成率：按已回流 item_stats 的正确率/区分度均值（真实数据）
+const mastery = computed(() => {
+  const hitsByStat = new Map(hits.value.map(h => [h.stableId, h]))
+  return nodes.value.map(n => {
+    const matched = itemStats.value.filter(s => {
+      const h = hitsByStat.get(s.stableId)
+      return h?.knowledgePoints.some(p => p === n.path || p.startsWith(`${n.path}/`))
+    })
+    const avg = (fn: (s: ItemStatRecord) => number) =>
+      matched.length ? matched.reduce((a, s) => a + fn(s), 0) / matched.length : 0
+    return { node: n, count: matched.length, meanP: avg(s => s.correctRate), meanD: avg(s => s.discrimination) }
+  })
 })
-const maxCount = computed(() => Math.max(1, ...coverage.value.map(c => c.count)))
+const meanP = computed(() => itemStats.value.length
+  ? itemStats.value.reduce((a, s) => a + s.correctRate, 0) / itemStats.value.length : 0)
+const meanD = computed(() => itemStats.value.length
+  ? itemStats.value.reduce((a, s) => a + s.discrimination, 0) / itemStats.value.length : 0)
+
+async function exportOds() {
+  statError.value = ''
+  if (!selected.value) { statError.value = '请先选择题库'; return }
+  try {
+    const url = await api.statsExportUrl(props.schoolId, selected.value)
+    const resp = await fetch(url, { headers: { Authorization: `Bearer ${getToken()}` } })
+    if (!resp.ok) throw new Error(`导出失败（${resp.status}）`)
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(await resp.blob())
+    a.download = `stats-${selected.value}.ods`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  } catch (e) { statError.value = (e as Error).message }
+}
 </script>
 
 <template>
   <section>
     <div class="page-head">
-      <div><h1>质量分析</h1><div class="sub">知识点覆盖度来自真实题库 · CTT 正确率/区分度/质量分来自 quickmark 阅卷回流 · S-P 表为 [设计] 未接入</div></div>
+      <div><h1>质量分析</h1><div class="sub">知识点达成率与 CTT 统计来自真实题库与 quickmark 阅卷回流 · .ods 多 sheet 产品侧直出</div></div>
       <div class="actions">
         <select v-model="selected" style="width:200px" @change="loadItems"><option v-for="r in repos" :key="r.repoId" :value="r.repoId">{{ r.name }}</option></select>
+        <button class="btn primary" type="button" @click="exportOds">导出 .ods 多 sheet</button>
       </div>
     </div>
 
@@ -74,20 +100,20 @@ const maxCount = computed(() => Math.max(1, ...coverage.value.map(c => c.count))
       <div class="stat"><div class="k">知识点节点</div><div class="v blue">{{ nodes.length }}</div><div class="d">多级树 · path 分隔</div></div>
       <div class="stat"><div class="k">检索题目</div><div class="v green">{{ hits.length }}</div><div class="d">L2 公开字段</div></div>
       <div class="stat"><div class="k">公式基线</div><div class="v amber">3119</div><div class="d">EM 47.26% / ED&lt;0.1 75.28%</div></div>
-      <div class="stat"><div class="k">审计</div><div class="v violet">append-only</div><div class="d">payload 只记哈希</div></div>
+      <div class="stat"><div class="k">平均 P / D</div><div class="v violet" style="font-size:17px">{{ (meanP * 100).toFixed(1) }}% / {{ meanD.toFixed(2) }}</div><div class="d">回流 {{ itemStats.length }} 题</div></div>
     </div>
 
     <div class="grid g2" style="margin-top:16px">
       <div class="card">
-        <div class="card-head"><h2>知识点达成率</h2><span class="hint">题目数按知识点 path 统计（真实数据）</span></div>
-        <div v-for="c in coverage" :key="c.node.nodeId" style="margin-bottom:11px">
-          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-            <span>{{ c.node.label }} <span class="tiny muted">{{ c.node.path }}</span></span>
-            <span class="mono">{{ c.count }} 题</span>
+          <div class="card-head"><h2>知识点达成率</h2><span class="hint">题数 / 真实正确率 P / 区分度 D</span></div>
+          <div v-for="c in mastery" :key="c.node.nodeId" style="margin-bottom:11px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+              <span>{{ c.node.label }} <span class="tiny muted">{{ c.node.path }}</span></span>
+              <span class="mono">{{ c.count }} 题 · P {{ (c.meanP * 100).toFixed(1) }}% · D {{ c.meanD.toFixed(2) }}</span>
+            </div>
+            <div class="bar"><i :class="c.meanP >= 0.75 ? 'green' : c.count > 0 ? 'amber' : ''" :style="{ width: `${Math.round(c.meanP * 100)}%` }"></i></div>
           </div>
-          <div class="bar"><i :class="c.count > maxCount * 0.6 ? 'green' : c.count > 0 ? '' : 'amber'" :style="{ width: `${Math.round(c.count / maxCount * 100)}%` }"></i></div>
-        </div>
-        <div v-if="!coverage.length" class="empty">暂无知识点节点</div>
+          <div v-if="!mastery.length" class="empty">暂无知识点节点</div>
       </div>
 
       <div>
@@ -128,8 +154,8 @@ const maxCount = computed(() => Math.max(1, ...coverage.value.map(c => c.count))
         </div>
 
         <div class="card">
-          <div class="card-head"><h3>S-P 表 / .ods 多 sheet 导出</h3><span class="tag amber">[设计] 未接入</span></div>
-          <div class="notice">S-P 矩阵与产品侧直出 <code>.ods</code> 尚未接入；逐题 p 值/区分度已由上方 <code>item_stats</code> 提供。</div>
+          <div class="card-head"><h3>.ods 多 sheet 导出</h3><span class="tag green">已接入</span></div>
+          <div class="notice blue"><b>产品侧直出</b>：<code>item_stat</code> / <code>knowledge_mastery</code> / <code>summary</code> 三个 sheet，mimetype 首位 STORED，不经 LibreOffice。逐题作答明细属 L3 学生数据，不进本服务，故 <b>S-P 表</b>需由阅卷侧生成（<span class="tag amber">[设计]</span>）。</div>
         </div>
       </div>
     </div>

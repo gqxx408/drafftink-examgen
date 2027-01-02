@@ -189,6 +189,10 @@ pub trait FormulaAssetStore: Send + Sync {
         school_id: &SchoolId,
         asset_id: &str,
     ) -> Result<Option<FormulaAssetRecord>, ItemError>;
+    async fn list_reviewed(
+        &self,
+        school_id: &SchoolId,
+    ) -> Result<Vec<FormulaAssetRecord>, ItemError>;
 }
 
 /// L3 字段加解密。密钥由外部注入，aad 绑定学校 / 题目 / key_id，防止密文跨上下文重放。

@@ -283,6 +283,13 @@ mod tests {
                 "/api/papers/diagnose",
                 r#"{"schoolId":"school-1","repoId":"math-g7","refName":"main","totalScore":100,"maxMinutes":120,"seed":1}"#,
             ),
+            ("GET", "/api/stats/export?schoolId=school-1&repoId=math-g7", ""),
+            ("GET", "/api/formula/assets?schoolId=school-1", ""),
+            (
+                "POST",
+                "/api/formula/slots",
+                r#"{"text":"$$?$$","sourceImageRef":"minio://img/a.png"}"#,
+            ),
         ];
         for (method, uri, body) in cases {
             let response = app

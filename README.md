@@ -74,11 +74,11 @@ cargo run --release -p item-api
 |---|---|
 | 仓库版本 | `GET/POST /api/repos`、`GET /api/repos/{repo_id}/items`（检索）、`POST /api/repos/{repo_id}/items`（单题录题/改题）、`POST /api/repos/{repo_id}/items/import`（批量导入，单次 ≤500 题）、`GET /api/items/{stable_id}`（完整内容含选项/答案/解析）、`POST /api/repos/{repo_id}/branches`、`/tags`、`/revert`、`/merge-requests`、`POST /api/mr/{mr_id}/merge` |
 | 组卷 | `GET /api/repos/{repo_id}/candidates`（候选池统计）、`POST /api/papers/diagnose`（缺口原因）、`POST /api/papers/generate`（异步任务）、`POST /api/papers/preview`（发布前卷面预览）、`POST /api/papers/refine`、`GET /api/papers/tasks/{id}`、`POST /api/papers/tasks/{id}/cancel`、`POST /api/papers`、`GET /api/papers/by-ref`、`POST /api/papers/{id}/export?edition=student\|teacher`（ODT 学生版/教师版） |
-| 卡券公式 | `POST /api/capabilities`、`POST /api/formula/normalize`、`POST /api/formula/evaluate`、`POST /api/formula/assets`、`GET /api/formula/assets/{asset_id}` |
+| 卡券公式 | `POST /api/capabilities`、`POST /api/formula/normalize`、`POST /api/formula/evaluate`、`POST /api/formula/slots`（OCR 占位槽定位）、`GET/POST /api/formula/assets`（已校对列表 / 人工确认入库，审核人与哈希由服务端生成）、`GET /api/formula/assets/{asset_id}` |
 | 事件审计 | `GET /api/events/outbox`、`POST /api/events/ack`、`GET /api/audit`、`POST /api/reviews/{operation_id}/decide` |
 | 知识点 | `GET/POST /api/knowledge/tree`、`GET /api/knowledge/subtree`、`GET /api/knowledge/ancestors` |
 | L3 字段 | `POST /api/items/{stable_id}/l3` |
-| 质量统计 | `POST /api/item-stats/ingest`（`grade.updated` 事件信封 + 逐题统计，按 `event_id` 幂等写 `item_stats`）、`GET /api/item-stats?schoolId=...`（含派生 `qualityScore`） |
+| 质量统计 | `POST /api/item-stats/ingest`（`grade.updated` 事件信封 + 逐题统计，按 `event_id` 幂等写 `item_stats`）、`GET /api/item-stats?schoolId=...`（含派生 `qualityScore`）、`GET /api/stats/export?schoolId=&repoId=`（产品侧直出 `.ods` 多 sheet：`item_stat` / `knowledge_mastery` / `summary`） |
 | 试卷快照 | `POST /api/papers/{id}/export?format=snapshot&schoolId=...` 导出契约 `PaperSnapshot` JSON（`paperId` + `commit` + 逐题 `itemId`/题干/选项/答案/难度/知识点路径），供错题本离线导入与逐题溯源 |
 | 质量统计 | `GET /api/item-stats?schoolId=...` 读取 P3 回流的 `item_stats`（正确率/区分度/使用次数/派生质量分）；控制台「质量分析 → 质量分回流」看板展示 |
 

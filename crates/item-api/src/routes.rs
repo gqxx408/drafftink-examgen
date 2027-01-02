@@ -194,7 +194,8 @@ fn router_inner(state: AppState, include_health: bool) -> Router {
         .route("/api/capabilities", post(issue_paper_capability))
         .route("/api/formula/normalize", post(normalize_formula))
         .route("/api/formula/evaluate", post(evaluate_formula))
-        .route("/api/formula/assets", post(create_formula_asset))
+        .route("/api/formula/assets", get(list_formula_assets).post(create_formula_asset))
+        .route("/api/formula/slots", post(detect_formula_slots))
         .route("/api/formula/assets/{asset_id}", get(get_formula_asset))
         .route("/api/events/outbox", get(list_outbox))
         .route("/api/events/ack", post(ack_event))
@@ -204,6 +205,7 @@ fn router_inner(state: AppState, include_health: bool) -> Router {
         .route("/api/items/{stable_id}/l3", post(store_l3_secret))
         .route("/api/item-stats", get(list_item_stats))
         .route("/api/item-stats/ingest", post(ingest_item_stats))
+        .route("/api/stats/export", get(export_stats_ods))
         .route(
             "/api/knowledge/tree",
             get(list_knowledge_tree).post(put_knowledge_node),
@@ -268,6 +270,125 @@ async fn list_item_stats(
     let actor = authenticate(&state, &headers).await?;
     require_school(&actor, &query.school_id)?;
     Ok(Json(state.store.list_item_stats(&query.school_id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatsExportQuery {
+    school_id: String,
+    repo_id: String,
+}
+
+/// GET /api/stats/export?schoolId=&repoId= —— 基于真实 item_stats + 知识点树 +
+/// 题库检索结果，产品侧直出 .ods 多 sheet（item_stat / knowledge_mastery / summary）。
+/// 逐题作答明细属 L3 学生数据，不在本服务，因此不伪造 S-P 表。
+async fn export_stats_ods(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<StatsExportQuery>,
+) -> ApiResult<Response> {
+    let actor = authenticate(&state, &headers).await?;
+    require_school(&actor, &query.school_id)?;
+    let stats = state.store.list_item_stats(&query.school_id).await?;
+    let nodes = state.store.list_nodes(&query.school_id).await?;
+    let hits = state
+        .store
+        .search(
+            &query.school_id,
+            &query.repo_id,
+            &SearchFilter { limit: 2000, ..Default::default() },
+        )
+        .await?
+        .items;
+
+    use item_export::{OdsCell, OdsSheet};
+    let hit_by_id: BTreeMap<&str, &SearchHit> =
+        hits.iter().map(|h| (h.stable_id.as_str(), h)).collect();
+
+    // sheet 1: 逐题 CTT 统计（仅回流过的题）
+    let mut stat_rows = Vec::new();
+    for s in &stats {
+        let kps = hit_by_id
+            .get(s.stable_id.as_str())
+            .map(|h| h.knowledge_points.join(" / "))
+            .unwrap_or_default();
+        stat_rows.push(vec![
+            OdsCell::Text(s.stable_id.clone()),
+            OdsCell::Percent(s.correct_rate),
+            OdsCell::Number(s.discrimination),
+            OdsCell::Number(s.quality_score),
+            OdsCell::Number(s.used_count as f64),
+            OdsCell::Number(s.minutes as f64),
+            OdsCell::Text(kps),
+        ]);
+    }
+
+    // sheet 2: 知识点达成率（由该知识点下已回流题目的 p / D 均值计算）
+    let mut mastery_rows = Vec::new();
+    for node in &nodes {
+        let matched: Vec<&ItemStatRecord> = stats
+            .iter()
+            .filter(|s| {
+                hit_by_id
+                    .get(s.stable_id.as_str())
+                    .is_some_and(|h| {
+                        h.knowledge_points.iter().any(|p| {
+                            p == &node.path || p.starts_with(&format!("{}/", node.path))
+                        })
+                    })
+            })
+            .collect();
+        let n = matched.len();
+        let mean_p = if n == 0 { 0.0 } else { matched.iter().map(|s| s.correct_rate).sum::<f64>() / n as f64 };
+        let mean_d = if n == 0 { 0.0 } else { matched.iter().map(|s| s.discrimination).sum::<f64>() / n as f64 };
+        mastery_rows.push(vec![
+            OdsCell::Text(node.path.clone()),
+            OdsCell::Text(node.label.clone()),
+            OdsCell::Number(n as f64),
+            OdsCell::Percent(mean_p),
+            OdsCell::Number(mean_d),
+        ]);
+    }
+
+    // sheet 3: 汇总（注明 S-P 表依赖的作答明细不在本服务）
+    let mean_p = if stats.is_empty() { 0.0 } else { stats.iter().map(|s| s.correct_rate).sum::<f64>() / stats.len() as f64 };
+    let mean_d = if stats.is_empty() { 0.0 } else { stats.iter().map(|s| s.discrimination).sum::<f64>() / stats.len() as f64 };
+    let summary_rows = vec![
+        vec![OdsCell::Text("schoolId".into()), OdsCell::Text(query.school_id.clone())],
+        vec![OdsCell::Text("repoId".into()), OdsCell::Text(query.repo_id.clone())],
+        vec![OdsCell::Text("题库题目数".into()), OdsCell::Number(hits.len() as f64)],
+        vec![OdsCell::Text("回流统计题数".into()), OdsCell::Number(stats.len() as f64)],
+        vec![OdsCell::Text("知识点节点数".into()), OdsCell::Number(nodes.len() as f64)],
+        vec![OdsCell::Text("平均正确率 P".into()), OdsCell::Percent(mean_p)],
+        vec![OdsCell::Text("平均区分度 D".into()), OdsCell::Number(mean_d)],
+        vec![OdsCell::Text("S-P 表说明".into()), OdsCell::Text("逐题作答明细属 L3 学生数据，不进本服务；S-P 表需由阅卷侧生成".into())],
+    ];
+    let sheets = vec![
+        OdsSheet {
+            name: "item_stat".into(),
+            headers: vec!["stableId".into(), "P".into(), "D".into(), "qualityScore".into(), "usedCount".into(), "minutes".into(), "knowledgePoints".into()],
+            rows: stat_rows,
+        },
+        OdsSheet {
+            name: "knowledge_mastery".into(),
+            headers: vec!["path".into(), "label".into(), "statsCount".into(), "meanP".into(), "meanD".into()],
+            rows: mastery_rows,
+        },
+        OdsSheet {
+            name: "summary".into(),
+            headers: vec!["key".into(), "value".into()],
+            rows: summary_rows,
+        },
+    ];
+    let doc = item_export::export_ods(&sheets, &query.school_id)
+        .map_err(|_| ApiError(ItemError::Internal))?;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/vnd.oasis.opendocument.spreadsheet")
+        .header("content-disposition", format!("attachment; filename=\"stats-{}.ods\"", query.repo_id))
+        .header("x-doc-hash", doc.doc_hash)
+        .body(Body::from(doc.ods))
+        .map_err(|_| ApiError(ItemError::Internal))
 }
 
 async fn health() -> Json<Value> {
@@ -972,8 +1093,17 @@ async fn create_formula_asset(
     let actor = authenticate(&state, &headers).await?;
     require_write(&actor)?;
     require_school(&actor, &body.school_id)?;
+    // 审核人与内容哈希由服务端按当前身份与规范化内容生成，绝不信任前端占位值。
+    let mut review = body.review;
+    review.reviewed_by = actor.id.clone();
+    let normalized = item_core::normalize(&review.latex);
+    review.content_hash = item_domain::content_hash(&serde_json::json!({
+        "latex": normalized,
+        "assetId": review.asset_id,
+        "sourceMistakeId": review.source_mistake_id,
+    }));
     // 未校对 / 含 OCR 占位的资产在这里被拒绝，存储层还有 CHECK 约束兜底。
-    let asset = reviewed_asset(&body.review)?;
+    let asset = reviewed_asset(&review)?;
     state
         .store
         .put_reviewed(&FormulaAssetRecord {
@@ -999,6 +1129,51 @@ async fn create_formula_asset(
     Ok(Json(
         serde_json::to_value(asset).map_err(|_| ApiError(ItemError::Internal))?,
     ))
+}
+
+/// GET /api/formula/assets?schoolId=... —— 已人工校对入库的 FormulaAsset 列表。
+async fn list_formula_assets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<SchoolQuery>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate(&state, &headers).await?;
+    require_school(&actor, &query.school_id)?;
+    let records = state.store.list_reviewed(&query.school_id).await?;
+    let assets: Vec<Value> = records
+        .into_iter()
+        .map(|r| serde_json::json!({
+            "assetId": r.asset.asset_id,
+            "latex": r.asset.latex,
+            "svg": r.asset.svg,
+            "sourceMistakeId": r.asset.source_mistake_id,
+            "reviewedBy": r.asset.reviewed_by,
+            "contentHash": r.asset.content_hash,
+            "reviewedAt": r.reviewed_at,
+        }))
+        .collect();
+    Ok(Json(serde_json::json!(assets)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FormulaSlotsBody {
+    text: String,
+    source_image_ref: String,
+}
+
+/// POST /api/formula/slots —— OCR 草稿定位 `$$?$$` 占位槽，不猜 LaTeX、不入库。
+async fn detect_formula_slots(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<FormulaSlotsBody>,
+) -> ApiResult<Json<Value>> {
+    let _actor = authenticate(&state, &headers).await?;
+    if body.source_image_ref.trim().is_empty() {
+        return Err(ApiError(ItemError::InvalidArgument));
+    }
+    let slots = item_core::find_formula_slots(&body.text, &body.source_image_ref);
+    Ok(Json(serde_json::json!(slots)))
 }
 
 async fn get_formula_asset(

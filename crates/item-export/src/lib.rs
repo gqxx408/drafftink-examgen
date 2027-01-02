@@ -5,8 +5,10 @@
 
 pub mod mathml;
 pub mod odf;
+pub mod ods;
 
 pub use mathml::latex_to_mathml;
 pub use odf::{
     export_odt, read_content_xml, read_template, ExportInput, ExportedDoc, OdfTemplate, PaperEdition,
 };
+pub use ods::{export_ods, ExportedOds, OdsCell, OdsSheet};

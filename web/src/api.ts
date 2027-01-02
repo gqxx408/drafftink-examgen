@@ -343,9 +343,18 @@ export interface FormulaAsset {
   assetId: string
   contentHash: string
   latex: string
-  svgRef: string
+  svg?: string
+  svgRef?: string
   sourceMistakeId: string
   reviewedBy: string
+  reviewedAt?: string
+}
+
+export interface FormulaSlot {
+  slotId: string
+  placeholder: string
+  sourceImageRef: string
+  reviewedAssetId: string | null
 }
 
 export type RefineOp =
@@ -507,6 +516,12 @@ export const api = {
       }),
     getAsset: (assetId: string, schoolId: string) =>
       request<FormulaAsset>(`/formula/assets/${encodeURIComponent(assetId)}${qs({ schoolId })}`),
+    list: (schoolId: string) => request<FormulaAsset[]>(`/formula/assets${qs({ schoolId })}`),
+    slots: (text: string, sourceImageRef: string) =>
+      request<FormulaSlot[]>('/formula/slots', {
+        method: 'POST',
+        body: JSON.stringify({ text, sourceImageRef }),
+      }),
   },
 
   knowledge: {
@@ -527,6 +542,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ schoolId, eventId }),
       }),
+  },
+
+  statsExportUrl: async (schoolId: string, repoId: string) => {
+    const base = await getServerBase()
+    return `${base}/api/stats/export${qs({ schoolId, repoId })}`
   },
 
   audit: (schoolId: string, limit = 50) =>

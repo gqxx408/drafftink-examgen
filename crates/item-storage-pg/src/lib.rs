@@ -1201,6 +1201,35 @@ impl item_ports::FormulaAssetStore for PgStore {
             reviewed_at: row.reviewed_at,
         }))
     }
+
+    async fn list_reviewed(
+        &self,
+        school_id: &SchoolId,
+    ) -> Result<Vec<FormulaAssetRecord>, ItemError> {
+        let rows: Vec<FormulaAssetRow> = sqlx::query_as(
+            "SELECT school_id, asset_id, content_hash, latex, svg_ref, source_mistake_id, reviewed_by, reviewed_at \
+             FROM formula_asset WHERE school_id = $1 ORDER BY reviewed_at DESC LIMIT 200",
+        )
+        .bind(school_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| storage_error())?;
+        Ok(rows
+            .into_iter()
+            .map(|row| FormulaAssetRecord {
+                school_id: row.school_id,
+                asset: FormulaAsset {
+                    asset_id: row.asset_id,
+                    content_hash: row.content_hash,
+                    latex: row.latex,
+                    svg: row.svg_ref,
+                    source_mistake_id: row.source_mistake_id,
+                    reviewed_by: row.reviewed_by,
+                },
+                reviewed_at: row.reviewed_at,
+            })
+            .collect())
+    }
 }
 
 #[async_trait]
